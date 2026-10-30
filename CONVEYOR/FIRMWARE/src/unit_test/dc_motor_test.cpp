@@ -1,57 +1,64 @@
 #include <Arduino.h>
 #include "L298NDriver.h"
-#include "Blinker.h"
 
-// Define pins (Make sure ENA is connected to a PWM pin like 2-13 on the Mega)
-#define ENA_PIN 5  
-#define IN1_PIN 6
-#define IN2_PIN 7
+// --- HARDWARE PINS ---
+uint8_t linear_motor_en[4] = {3, 4, 5, 6};
+uint8_t linear_motor_in1[4] = {22, 24, 26, 28};
+uint8_t linear_motor_in2[4] = {23, 25, 27, 29};
 
-// Create the motor object
-L298NDriver motor(ENA_PIN, IN1_PIN, IN2_PIN);
-
-Blinker blink;
+// --- OBJECT ARRAY ---
+L298NDriver linear_motors[4] = {
+  L298NDriver(linear_motor_en[0], linear_motor_in1[0], linear_motor_in2[0]),
+  L298NDriver(linear_motor_en[1], linear_motor_in1[1], linear_motor_in2[1]),
+  L298NDriver(linear_motor_en[2], linear_motor_in1[2], linear_motor_in2[2]),
+  L298NDriver(linear_motor_en[3], linear_motor_in1[3], linear_motor_in2[3])
+};
 
 void setup() {
   Serial.begin(115200);
-
-  blink.begin();
   
-  // Initialize the motor hardware
-  motor.begin();
+  Serial.println("Initializing 4x Linear Motors...");
   
-  Serial.println("L298N Simple Test Starting...");
-  delay(1000);
+  for (int i = 0; i < 4; i++) {
+    linear_motors[i].begin();
+    linear_motors[i].setSpeed(255); // Max speed
+  }
+  
+  Serial.println("Ready. Starting ALL motors at once...");
+  delay(2000); 
 }
 
 void loop() {
+  // 1. EXTEND ALL MOTORS
+  Serial.println("ALL MOTORS: Extending (Dir 1)...");
+  for (int i = 0; i < 4; i++) {
+    linear_motors[i].setDir(1);
+    linear_motors[i].move();
+  }
+  delay(3000); // Let them all move together for 3 seconds
 
-  // 1. Set Direction 1 (Forward) at half speed
-  Serial.println("Direction: 1 (Forward) | Speed: 128");
-  motor.setDir(1); 
-  motor.setSpeed(128); 
-  motor.move();
-  delay(3000); // Let it spin for 3 seconds
-
-  // 2. Stop
-  Serial.println("Stopping...");
-  motor.stop();
+  // 2. STOP ALL MOTORS
+  Serial.println("ALL MOTORS: Stopping...");
+  for (int i = 0; i < 4; i++) {
+    linear_motors[i].stop();
+  }
   delay(1000); // Rest for 1 second
 
-  // 3. Set Direction 0 (Backward) at max speed
-  Serial.println("Direction: 0 (Backward) | Speed: 255");
-  motor.setDir(0);
-  motor.setSpeed(255);
-  motor.move();
-  delay(3000); 
+  // 3. RETRACT ALL MOTORS
+  Serial.println("ALL MOTORS: Retracting (Dir 0)...");
+  for (int i = 0; i < 4; i++) {
+    linear_motors[i].setDir(0);
+    linear_motors[i].move();
+  }
+  delay(3000); // Let them all retract together for 3 seconds
 
-  // 4. Change direction instantly while moving (Stress test)
-  Serial.println("Instant reverse to Direction 1!");
-  motor.setDir(1);
-  delay(2000);
-
-  // 5. Stop
-  Serial.println("Stopping...");
-  motor.stop();
-  delay(3000); // Wait 3 seconds before repeating the entire loop
+  // 4. STOP ALL MOTORS
+  Serial.println("ALL MOTORS: Stopping...");
+  for (int i = 0; i < 4; i++) {
+    linear_motors[i].stop();
+  }
+  
+  Serial.println("Cycle complete. Restarting in 2 seconds...");
+  Serial.println("----------------------------------------");
+  delay(2000); 
 }
