@@ -8,6 +8,7 @@
 
 void task_update();
 void print_sensor_status(); 
+void button_update(); 
 
 /* Step motor pins */
 #define DIR_PIN 14
@@ -47,12 +48,27 @@ Station stations[4] = {
 Blinker blink;
 SerialNode comm;
 
+/* --- BUTTON SETTINGS --- */
+#define BTN_TOGGLE_M1 45
+#define BTN_STOP_STEP 46
+#define BTN_START_STEP 47
+
+// Debounce state tracking
+bool lastBtn45 = HIGH;
+bool lastBtn46 = HIGH;
+bool lastBtn47 = HIGH;
+unsigned long debounce45 = 0;
+unsigned long debounce46 = 0;
+unsigned long debounce47 = 0;
+
+// Tracking Motor 1's manual toggle state
+bool m1IsForward = false;
+
 void setup() {
   blink.begin();
   comm.begin(115200);
 
-
-    // Initialize hardware pins and set speed
+  // Initialize hardware pins and set speed
   for (int i = 0; i < 4; i++) {
     linear_motors[i].begin();
     linear_motors[i].setSpeed(255); 
@@ -72,7 +88,12 @@ void setup() {
   step_motor.setDir(false);
   step_motor.stop();
   
-  Serial.println("Direct Test Ready.");
+  // --- UPDATED: External Pull-ups, so we just use INPUT ---
+  pinMode(BTN_TOGGLE_M1, INPUT);
+  pinMode(BTN_STOP_STEP, INPUT);
+  pinMode(BTN_START_STEP, INPUT);
+
+  Serial.println("Direct Test Ready (External Pull-up Buttons Active).");
   Serial.println("O0-O3: Open Station flow  | C0-C3: Close Station flow");
   Serial.println("F0-F3: Manual Fwd Motor   | B0-B3: Manual Bwd Motor | X0-X3: Stop Motor");
   Serial.println("M1: Move Stepper          | M0: Stop Stepper");
@@ -89,7 +110,55 @@ void loop() {
   }
 
   task_update();
+  button_update(); 
 }
+
+// --- BUTTON DEBOUNCE LOGIC ---
+bool checkButton(uint8_t pin, bool &lastState, unsigned long &lastTime) {
+  bool reading = digitalRead(pin);
+  bool isPressed = false;
+  
+  // If state changed and 50ms have passed since the last change
+  if (reading != lastState && (millis() - lastTime > 50)) {
+    if (reading == LOW) { // Still LOW because of the external pull-up circuit
+      isPressed = true;
+    }
+    lastState = reading;
+    lastTime = millis();
+  }
+  return isPressed;
+}
+
+void button_update() {
+  // 1. Button 45: Toggle Motor 1 Forward / Backward directly
+  if (checkButton(BTN_TOGGLE_M1, lastBtn45, debounce45)) {
+    if (m1IsForward) {
+      Serial.println("Button: Motor 1 BACKWARD");
+      linear_motors[1].setDir(0);
+      linear_motors[1].move();
+      m1IsForward = false;
+    } else {
+      Serial.println("Button: Motor 1 FORWARD");
+      linear_motors[1].setDir(1);
+      linear_motors[1].move();
+      m1IsForward = true;
+    }
+  }
+
+  // 2. Button 46: Stop Stepper
+  if (checkButton(BTN_STOP_STEP, lastBtn46, debounce46)) {
+    Serial.println("Button: Stepper STOPPED");
+    step_motor.stop();
+  }
+
+  // 3. Button 47: Start Stepper
+  if (checkButton(BTN_START_STEP, lastBtn47, debounce47)) {
+    Serial.println("Button: Stepper STARTED");
+    step_motor.move();
+  }
+}
+
+// ----------------------------------
 
 void task_update() {
   if(!comm.hasNewCommand()) return;
@@ -98,47 +167,38 @@ void task_update() {
   long value = comm.getValue();
 
   switch(func) {
-    
-    // --- STATION FLOW COMMANDS ---
     case 'O': 
       if (value >= 0 && value < 4) {
         Serial.print("Testing: Opening Station "); Serial.println(value);
         stations[value].Open(); 
       }
       break;
-
     case 'C': 
       if (value >= 0 && value < 4) {
         Serial.print("Testing: Closing Station "); Serial.println(value);
         stations[value].Close(); 
       }
       break;
-
-    // --- MANUAL MOTOR COMMANDS ---
-    case 'F': // Forward
+    case 'F': 
       if (value >= 0 && value < 4) {
         Serial.print("Testing: Motor "); Serial.print(value); Serial.println(" FORWARD");
         linear_motors[value].setDir(1);
         linear_motors[value].move();
       }
       break;
-
-    case 'B': // Backward
+    case 'B': 
       if (value >= 0 && value < 4) {
         Serial.print("Testing: Motor "); Serial.print(value); Serial.println(" BACKWARD");
         linear_motors[value].setDir(0);
         linear_motors[value].move();
       }
       break;
-
-    case 'X': // Stop
+    case 'X': 
       if (value >= 0 && value < 4) {
         Serial.print("Testing: Motor "); Serial.print(value); Serial.println(" STOPPED");
         linear_motors[value].stop();
       }
       break;
-
-    // --- STEPPER COMMANDS ---
     case 'M': 
       if (value == 1) {
         Serial.println("Testing: Conveyor Stepper ON");
@@ -149,12 +209,9 @@ void task_update() {
         step_motor.stop();
       }
       break;
-      
-    // --- SENSOR COMMANDS ---
     case 'R': 
       print_sensor_status();
       break;
-
     default:
       Serial.println("Unknown command.");
       break;
@@ -163,7 +220,6 @@ void task_update() {
   comm.clearCommand();
 }
 
-// --- PRINT SENSOR STATUS ---
 void print_sensor_status() {
   Serial.println("--- Photo Sensor Status ---");
   for (int i = 0; i < 5; i++) {
