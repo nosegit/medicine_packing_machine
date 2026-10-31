@@ -68,8 +68,8 @@ void setup() {
     photo_sensors[i].begin();
   }
   
-  step_motor.setDir(false);
   step_motor.begin();
+  step_motor.setDir(false);
   step_motor.stop();
   
   Serial.println("Direct Test Ready.");
