@@ -11,6 +11,8 @@ Station::Station(L298NDriver* motorPtr, E18Sensor* sensorPtr) {
 void Station::begin() {
   motor->begin();
   sensor->begin();
+
+  motor->setSpeed(255);
 }
 
 // Kick off the sequence

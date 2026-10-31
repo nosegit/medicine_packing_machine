@@ -4,7 +4,7 @@
 
 
 // Create the sensor object on Arduino Mega pin 4
-E18Sensor mySensor(4); 
+E18Sensor mySensor(31); 
 Blinker blink;
 
 void setup() {

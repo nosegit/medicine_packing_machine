@@ -47,7 +47,7 @@ L298NDriver linear_motors[4] = {
 
 
 /* photo sensor pins */
-uint8_t photo_pins[5] = {30, 32, 34, 36, 38}; 
+uint8_t photo_pins[5] = {30, 31, 32, 33, 34}; 
 E18Sensor photo_sensors[5] = {
   E18Sensor(photo_pins[0]),
   E18Sensor(photo_pins[1]),
@@ -80,7 +80,7 @@ void setup() {
 
   /* conveyor */
   photo_sensors[4].begin();
-  step_motor.setDir(true);
+  step_motor.setDir(false);
   step_motor.begin();
   step_motor.stop();
 

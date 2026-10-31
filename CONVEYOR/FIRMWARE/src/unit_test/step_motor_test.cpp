@@ -3,8 +3,8 @@
 #include "Blinker.h"
 
 // Define pins
-#define DIR_PIN 2
-#define PUL_PIN 3
+#define DIR_PIN 14
+#define PUL_PIN 2
 #define ENA_PIN -1  // Set to -1 if you aren't using the Enable pin
 
 // Create the motor object
@@ -24,7 +24,7 @@ void setup() {
   
   // Configure and start
   motor.setDir(false);      // true = forward, false = reverse
-  motor.setSpeed(200);     // 800 microseconds between steps
+  motor.setSpeed(800);     // 800 microseconds between steps
   motor.move();            // Enable movement
 }
 
