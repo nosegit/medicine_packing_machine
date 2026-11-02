@@ -49,21 +49,24 @@ Blinker blink;
 SerialNode comm;
 
 /* --- BUTTON SETTINGS --- */
-#define BTN_TOGGLE_M1 45
-#define BTN_STOP_STEP 46
-#define BTN_START_STEP 47
+#define BTN_STEP_DIR_TRUE  44 // New: Move stepper (Dir True)
+#define BTN_TOGGLE_M1      45 // Motor 1 Toggle 
+#define BTN_STOP_STEP      46 // Stop stepper
+#define BTN_STEP_DIR_FALSE 47 // Move stepper (Dir False)
 
 // Debounce state tracking
+bool lastBtn44 = HIGH;
 bool lastBtn45 = HIGH;
 bool lastBtn46 = HIGH;
 bool lastBtn47 = HIGH;
+
+unsigned long debounce44 = 0;
 unsigned long debounce45 = 0;
 unsigned long debounce46 = 0;
 unsigned long debounce47 = 0;
 
 // Tracking Motor 1's manual toggle state
 bool m1IsForward = false;
-
 void setup() {
   blink.begin();
   comm.begin(115200);
@@ -85,13 +88,16 @@ void setup() {
   }
   
   step_motor.begin();
+  step_motor.setSpeed(300);
   step_motor.setDir(false);
   step_motor.stop();
   
   // --- UPDATED: External Pull-ups, so we just use INPUT ---
   pinMode(BTN_TOGGLE_M1, INPUT);
   pinMode(BTN_STOP_STEP, INPUT);
-  pinMode(BTN_START_STEP, INPUT);
+  pinMode(BTN_STEP_DIR_FALSE, INPUT);
+  pinMode(BTN_STEP_DIR_TRUE, INPUT);
+
 
   Serial.println("Direct Test Ready (External Pull-up Buttons Active).");
   Serial.println("O0-O3: Open Station flow  | C0-C3: Close Station flow");
@@ -130,34 +136,41 @@ bool checkButton(uint8_t pin, bool &lastState, unsigned long &lastTime) {
 }
 
 void button_update() {
-  // 1. Button 45: Toggle Motor 1 Forward / Backward directly
+  // 1. Button 44: Stepper DIR TRUE & Move
+  if (checkButton(BTN_STEP_DIR_TRUE, lastBtn44, debounce44)) {
+    Serial.println("Button (44): Stepper DIR TRUE + MOVE");
+    step_motor.setDir(true);
+    step_motor.move();
+  }
+
+  // 2. Button 45: Toggle Motor 1 Forward / Backward
   if (checkButton(BTN_TOGGLE_M1, lastBtn45, debounce45)) {
     if (m1IsForward) {
-      Serial.println("Button: Motor 1 BACKWARD");
+      Serial.println("Button (45): Motor 1 BACKWARD");
       linear_motors[1].setDir(0);
       linear_motors[1].move();
       m1IsForward = false;
     } else {
-      Serial.println("Button: Motor 1 FORWARD");
+      Serial.println("Button (45): Motor 1 FORWARD");
       linear_motors[1].setDir(1);
       linear_motors[1].move();
       m1IsForward = true;
     }
   }
 
-  // 2. Button 46: Stop Stepper
+  // 3. Button 46: Stop Stepper
   if (checkButton(BTN_STOP_STEP, lastBtn46, debounce46)) {
-    Serial.println("Button: Stepper STOPPED");
+    Serial.println("Button (46): Stepper STOPPED");
     step_motor.stop();
   }
 
-  // 3. Button 47: Start Stepper
-  if (checkButton(BTN_START_STEP, lastBtn47, debounce47)) {
-    Serial.println("Button: Stepper STARTED");
+  // 4. Button 47: Stepper DIR FALSE & Move
+  if (checkButton(BTN_STEP_DIR_FALSE, lastBtn47, debounce47)) {
+    Serial.println("Button (47): Stepper DIR FALSE + MOVE");
+    step_motor.setDir(false);
     step_motor.move();
   }
 }
-
 // ----------------------------------
 
 void task_update() {
