@@ -23,6 +23,7 @@ void Station::Open() {
   motor->move();
 
   currentStationState = StationState::Opening;
+  previousMicros = micros();
 }
 
 void Station::Close(){
@@ -49,9 +50,13 @@ void Station::update() {
       } 
       break;
     case StationState::Opening : 
-      if(sensor->isDetected()){
-        motor->stop(); 
-        currentStationState = StationState::Open; 
+      // if(sensor->isDetected()){
+      //   motor->stop(); 
+      //   currentStationState = StationState::Open; 
+      // }
+      if(micros()-previousMicros > 3e6){ // 3sec
+        motor->stop();
+        currentStationState = StationState::Open;
       } 
       break;
 

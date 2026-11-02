@@ -61,8 +61,8 @@ void TB6600Driver::update() {
     // Send step pulse
     digitalWrite(pulsePin, HIGH);
     
-    // TB6600 minimum pulse width is ~2.2us. 3us ensures reliability.
-    delayMicroseconds(3); 
+    // TB6600 minimum pulse width is ~2.2us. 10us ensures reliability.
+    delayMicroseconds(10); 
     
     digitalWrite(pulsePin, LOW);
 

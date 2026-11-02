@@ -88,7 +88,7 @@ void setup() {
   }
   
   step_motor.begin();
-  step_motor.setSpeed(300);
+  step_motor.setSpeed(1000);
   step_motor.setDir(false);
   step_motor.stop();
   
