@@ -10,7 +10,10 @@ class TB6600Driver {
     int8_t enablePin; 
     
     unsigned long previousMicros;
-    unsigned long pulseInterval;
+    unsigned long pulseInterval;     // Target setpoint interval (us)
+    unsigned long currentInterval;   // Current active interval during ramp-up (us)
+    unsigned long startInterval;     // Starting interval (us) - slow start
+    unsigned long rampStep;          // Microseconds decremented per step pulse
     
     bool isRunning;
     bool currentDir;
@@ -23,10 +26,14 @@ class TB6600Driver {
     void begin();
     void setDir(bool forward);
     void setSpeed(unsigned long interval_us);
+    void setRamp(unsigned long start_interval_us, unsigned long step_decrement);
     void move();
     void stop();
     void resetPosition();
     long getPosition();
+    unsigned long getCurrentInterval() const;
+    unsigned long getTargetInterval() const;
+    bool isRamping() const;
     void update();
 };
 

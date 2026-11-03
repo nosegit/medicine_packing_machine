@@ -149,7 +149,7 @@ bool close_station_n_function(uint8_t n){
 }
 bool home_function(){
 
-  if (!photo_sensors[5].isDetected()){
+  if (!photo_sensors[4].isDetected()){
     step_motor.move();
     return false;
   }

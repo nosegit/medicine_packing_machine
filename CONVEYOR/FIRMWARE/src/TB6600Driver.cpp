@@ -7,7 +7,11 @@ TB6600Driver::TB6600Driver(uint8_t dir_pin, uint8_t pulse_pin, int8_t ena_pin) {
   enablePin = ena_pin;
   
   previousMicros = 0;
-  pulseInterval = 1000; // Default speed
+  pulseInterval = 1000;       // Default target setpoint (us)
+  startInterval = 3000;       // Default ramp-up starting interval (us, slow start)
+  rampStep = 10;              // Default interval decrement per step (us)
+  currentInterval = startInterval;
+  
   isRunning = false;
   currentDir = true;
   currentPosition = 0;
@@ -32,10 +36,45 @@ void TB6600Driver::setDir(bool forward) {
 
 void TB6600Driver::setSpeed(unsigned long interval_us) {
   pulseInterval = interval_us;
+  if (!isRunning) {
+    if (rampStep > 0 && startInterval > pulseInterval) {
+      currentInterval = startInterval;
+    } else {
+      currentInterval = pulseInterval;
+    }
+  } else {
+    // If motor is currently running and the new setpoint is slower than current speed,
+    // clamp immediately so we do not exceed the newly requested speed.
+    if (currentInterval < pulseInterval) {
+      currentInterval = pulseInterval;
+    }
+  }
+}
+
+void TB6600Driver::setRamp(unsigned long start_interval_us, unsigned long step_decrement) {
+  startInterval = start_interval_us;
+  rampStep = step_decrement;
+  if (!isRunning) {
+    if (rampStep > 0 && startInterval > pulseInterval) {
+      currentInterval = startInterval;
+    } else {
+      currentInterval = pulseInterval;
+    }
+  }
 }
 
 void TB6600Driver::move() {
-  isRunning = true;
+  if (!isRunning) {
+    // Only reset ramp to start interval when initiating a transition from stopped to moving.
+    // This allows safe repeated calls to move() from cooperative state machine loops.
+    if (rampStep > 0 && startInterval > pulseInterval) {
+      currentInterval = startInterval;
+    } else {
+      currentInterval = pulseInterval;
+    }
+    previousMicros = micros();
+    isRunning = true;
+  }
 }
 
 void TB6600Driver::stop() {
@@ -50,12 +89,24 @@ long TB6600Driver::getPosition() {
   return currentPosition;
 }
 
+unsigned long TB6600Driver::getCurrentInterval() const {
+  return currentInterval;
+}
+
+unsigned long TB6600Driver::getTargetInterval() const {
+  return pulseInterval;
+}
+
+bool TB6600Driver::isRamping() const {
+  return isRunning && (currentInterval > pulseInterval);
+}
+
 void TB6600Driver::update() {
   if (!isRunning) return;
 
   unsigned long currentMicros = micros();
   
-  if (currentMicros - previousMicros >= pulseInterval) {
+  if (currentMicros - previousMicros >= currentInterval) {
     previousMicros = currentMicros;
     
     // Send step pulse
@@ -71,6 +122,15 @@ void TB6600Driver::update() {
       currentPosition++;
     } else {
       currentPosition--;
+    }
+
+    // Ramp up: decrease interval towards setpoint (pulseInterval) on each step
+    if (rampStep > 0 && currentInterval > pulseInterval) {
+      if (currentInterval - pulseInterval > rampStep) {
+        currentInterval -= rampStep;
+      } else {
+        currentInterval = pulseInterval;
+      }
     }
   }
 }
