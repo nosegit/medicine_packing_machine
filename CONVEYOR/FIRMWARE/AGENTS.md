@@ -54,6 +54,7 @@ pio run -e photo_test
 pio run -e comm_test
 pio run -e dc_motor_test
 pio run -e station_test
+pio run -e station_test2
 pio run -e dc_comm_test
 ```
 

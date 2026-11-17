@@ -88,7 +88,9 @@ void setup() {
   }
   
   step_motor.begin();
-  step_motor.setSpeed(1000);
+  // step_motor.setSpeed(1000); // 2A 200pulse/rev
+  // step_motor.setSpeed(65); // 1.5A 3200pulse/rev
+  step_motor.setSpeed(100);   // 1.5A 1600pulse/rev
   step_motor.setDir(false);
   step_motor.stop();
   
