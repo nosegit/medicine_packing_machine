@@ -1,0 +1,17 @@
+// ── Full protocol ─────────────────────────────────────────────────────────────
+//   PING_<id>                  -> ONLINE_<id>_VER_<version>
+//   GET_VERSION_<id>           -> VERSION_<id>_<version>
+//   DISPENSE_<id>_<qty>        -> ACK_DISPENSE_<id>_<qty>
+//   STATUS_D<id>               -> STATUS_D<id>_IDLE / BUSY_<n>/<total> / DONE_<count> / ERROR
+//   RESET_D<id>                -> RESET_DONE_<newActiveId>_BOARD_<boardId>_MATCH / _MISMATCH
+//   CHECK_ID_<id>              -> ID_MATCH_<id>  or  ID_MISMATCH_HARD_<hard>_BOARD_<board>
+//   GET_BOARD_ID_<id>          -> BOARD_ID_<id>_<boardID>
+//   GET_ID_SOURCE_<id>         -> ID_SOURCE_HARD_<id>  or  ID_SOURCE_BOARD_<id>
+//   SET_LED_<id>_<color>              -> ACK_LED_<id>_<color>            solid override
+//   SET_LED_<id>_<color>_<ms>         -> ACK_LED_<id>_<color>_<ms>       blink equal on/off (ms each)
+//   SET_LED_<id>_<color>_<on>_<off>   -> ACK_LED_<id>_<color>_<on>_<off> blink unequal on/off (ms)
+//   SET_LED_<id>_NORMAL               -> ACK_LED_<id>_NORMAL             release override
+//   SET_ID_SOURCE_HARD_<id>    -> ID_SOURCE_SET_HARD_<newActiveId>
+//   SET_ID_SOURCE_BOARD_<id>   -> ID_SOURCE_SET_BOARD_<newActiveId>
+//   SCAN_MISMATCH              -> MISMATCH_REPORT_HARD_<hard>_BOARD_<board>  (mismatch units only)
+//   GET_WIFI_STATUS_<id>       -> WIFI_CONNECTED_<id>_IP_<ip>  or  WIFI_DISCONNECTED_<id>

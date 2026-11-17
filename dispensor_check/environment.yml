@@ -1,0 +1,10 @@
+name: dispenser_check
+channels:
+  - defaults
+dependencies:
+  - python=3.11
+  - tk
+  - pip
+  - pip:
+      - pyserial>=3.5
+      - colorama>=0.4.6
