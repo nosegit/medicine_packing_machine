@@ -172,9 +172,9 @@ class DispenserTesterGUI(tk.Tk):
         self.notebook.add(tab_log, text=" 📜 4. Live Bus Log ")
         self._build_log_tab(tab_log)
 
-        # Tab 5: Raw Diagnostics & Helpers
+        # Tab 5: Raw Diagnostics & Helpers (Quick / Direct Commands)
         tab_diag = ttk.Frame(self.notebook, padding=6)
-        self.notebook.add(tab_diag, text=" 🛠 5. Direct Commands ")
+        self.notebook.add(tab_diag, text=" 🛠 5. Quick / Direct Commands ")
         self._build_diag_tab(tab_diag)
 
         # ── Bottom Status Bar ────────────────────────────────────────────────
@@ -196,9 +196,20 @@ class DispenserTesterGUI(tk.Tk):
         preset_frame = ttk.Frame(config_frame)
         preset_frame.grid(row=1, column=0, columnspan=2, sticky=tk.W, pady=(0, 6))
 
-        ttk.Button(preset_frame, text="1-10", width=6, command=lambda: self.set_range_preset(1, 10)).pack(side=tk.LEFT, padx=1)
-        ttk.Button(preset_frame, text="1-20", width=6, command=lambda: self.set_range_preset(1, 20)).pack(side=tk.LEFT, padx=1)
-        ttk.Button(preset_frame, text="1-32", width=6, command=lambda: self.set_range_preset(1, 32)).pack(side=tk.LEFT, padx=1)
+        presets = [
+            ("1-22", 1, 22),
+            ("23-44", 23, 44),
+            ("45-66", 45, 66),
+            ("67-88", 67, 88),
+            ("1-88", 1, 88),
+        ]
+        for label, s, e in presets:
+            ttk.Button(
+                preset_frame,
+                text=label,
+                width=6,
+                command=lambda start=s, end=e: self.set_range_preset(start, end),
+            ).pack(side=tk.LEFT, padx=1)
 
         ttk.Label(config_frame, text="Start ID:").grid(row=2, column=0, sticky=tk.W, pady=2)
         self.ent_start_id = ttk.Spinbox(config_frame, from_=1, to=255, width=8)
@@ -207,13 +218,13 @@ class DispenserTesterGUI(tk.Tk):
 
         ttk.Label(config_frame, text="End ID:").grid(row=3, column=0, sticky=tk.W, pady=2)
         self.ent_end_id = ttk.Spinbox(config_frame, from_=1, to=255, width=8)
-        self.ent_end_id.set(20)
+        self.ent_end_id.set(22)
         self.ent_end_id.grid(row=3, column=1, sticky=tk.W, pady=2)
 
         ttk.Label(config_frame, text="Custom IDs:").grid(row=4, column=0, sticky=tk.W, pady=2)
         self.ent_custom_ids = ttk.Entry(config_frame, width=15)
         self.ent_custom_ids.grid(row=4, column=1, sticky=tk.W, pady=2)
-        ttk.Label(config_frame, text="(e.g. 1-5, 8, 12)", font=("Segoe UI", 8), foreground="#666").grid(
+        ttk.Label(config_frame, text="(e.g. 1-22, 23-44)", font=("Segoe UI", 8), foreground="#666").grid(
             row=5, column=1, sticky=tk.W, pady=(0, 4)
         )
 
@@ -414,6 +425,9 @@ class DispenserTesterGUI(tk.Tk):
             side=tk.LEFT, padx=8
         )
 
+        ttk.Button(action_bar, text="Clear Grid", command=self.clear_led_table).pack(
+            side=tk.RIGHT, padx=2
+        )
         ttk.Button(action_bar, text="Export CSV", command=lambda: self.export_tree_to_csv(self.tree_led, "led_inspection.csv")).pack(
             side=tk.RIGHT, padx=2
         )
@@ -537,6 +551,12 @@ class DispenserTesterGUI(tk.Tk):
 
         ttk.Button(
             override_bar,
+            text="Clear Grid",
+            command=self.clear_dispense_table,
+        ).pack(side=tk.RIGHT, padx=2)
+
+        ttk.Button(
+            override_bar,
             text="Export CSV",
             command=lambda: self.export_tree_to_csv(self.tree_dispense, "dispense_results.csv"),
         ).pack(side=tk.RIGHT, padx=2)
@@ -610,60 +630,330 @@ class DispenserTesterGUI(tk.Tk):
         self.txt_log.tag_configure("WARN", foreground="#d7ba7d")
         self.txt_log.tag_configure("ERROR", foreground="#f44747")
 
-    # ── TAB 5: Direct Diagnostics ────────────────────────────────────────────
+    # ── TAB 5: Direct Diagnostics / Quick Commands ───────────────────────────
 
     def _build_diag_tab(self, parent):
-        diag_frame = ttk.LabelFrame(parent, text=" ⚡ Send Protocol Command to Specific Board ", padding=10)
-        diag_frame.pack(fill=tk.X, pady=(0, 10))
+        # Scrollable container so all buttons and sections fit on any screen size
+        canvas = tk.Canvas(parent, highlightthickness=0)
+        v_scroll = ttk.Scrollbar(parent, orient=tk.VERTICAL, command=canvas.yview)
+        scroll_content = ttk.Frame(canvas, padding=6)
 
-        ttk.Label(diag_frame, text="Target Board ID:").grid(row=0, column=0, sticky=tk.W, pady=4)
-        self.ent_diag_id = ttk.Spinbox(diag_frame, from_=1, to=255, width=6)
+        scroll_content.bind(
+            "<Configure>",
+            lambda e: canvas.configure(scrollregion=canvas.bbox("all"))
+        )
+        canvas_win = canvas.create_window((0, 0), window=scroll_content, anchor="nw")
+
+        def _on_canvas_resize(e):
+            canvas.itemconfig(canvas_win, width=e.width)
+
+        canvas.bind("<Configure>", _on_canvas_resize)
+        canvas.configure(yscrollcommand=v_scroll.set)
+
+        def _on_diag_mousewheel(e):
+            if canvas.winfo_exists():
+                canvas.yview_scroll(int(-1 * (e.delta / 120)), "units")
+
+        canvas.bind("<Enter>", lambda _: canvas.bind_all("<MouseWheel>", _on_diag_mousewheel))
+        canvas.bind("<Leave>", lambda _: canvas.unbind_all("<MouseWheel>"))
+
+        canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        v_scroll.pack(side=tk.RIGHT, fill=tk.Y)
+
+        # ── Parameter Controls Frame ─────────────────────────────────────────
+        param_frame = ttk.LabelFrame(scroll_content, text=" 🎯 Target Board & Command Parameters ", padding=8)
+        param_frame.pack(fill=tk.X, pady=(0, 6))
+
+        # Target ID
+        ttk.Label(param_frame, text="Board ID:").grid(row=0, column=0, sticky=tk.W, padx=(0, 4), pady=2)
+        self.ent_diag_id = ttk.Spinbox(param_frame, from_=1, to=255, width=6)
         self.ent_diag_id.set(1)
-        self.ent_diag_id.grid(row=0, column=1, sticky=tk.W, pady=4, padx=4)
+        self.ent_diag_id.grid(row=0, column=1, sticky=tk.W, padx=(0, 16), pady=2)
 
-        btn_box = ttk.Frame(diag_frame)
-        btn_box.grid(row=1, column=0, columnspan=4, sticky=tk.W, pady=6)
+        # Dispense Qty
+        ttk.Label(param_frame, text="Dispense Qty:").grid(row=0, column=2, sticky=tk.W, padx=(0, 4), pady=2)
+        self.ent_diag_qty = ttk.Spinbox(param_frame, from_=1, to=100, width=6)
+        self.ent_diag_qty.set(5)
+        self.ent_diag_qty.grid(row=0, column=3, sticky=tk.W, padx=(0, 16), pady=2)
+
+        # LED Color
+        ttk.Label(param_frame, text="LED Color:").grid(row=0, column=4, sticky=tk.W, padx=(0, 4), pady=2)
+        self.combo_diag_led_color = ttk.Combobox(
+            param_frame,
+            values=["RED", "GREEN", "BLUE", "YELLOW", "ORANGE", "PURPLE", "WHITE", "OFF"],
+            width=9,
+            state="readonly",
+        )
+        self.combo_diag_led_color.set("RED")
+        self.combo_diag_led_color.grid(row=0, column=5, sticky=tk.W, padx=(0, 16), pady=2)
+
+        # Blink Times
+        ttk.Label(param_frame, text="Blink (ms):").grid(row=0, column=6, sticky=tk.W, padx=(0, 4), pady=2)
+        self.spn_diag_blink_ms = ttk.Spinbox(param_frame, from_=50, to=5000, increment=50, width=6)
+        self.spn_diag_blink_ms.set(500)
+        self.spn_diag_blink_ms.grid(row=0, column=7, sticky=tk.W, padx=(0, 6), pady=2)
+
+        # ── Group 1: Status & Diagnostic Queries ─────────────────────────────
+        query_frame = ttk.LabelFrame(scroll_content, text=" 📡 1. Status & Diagnostic Queries ", padding=8)
+        query_frame.pack(fill=tk.X, pady=(0, 6))
+
+        q_row1 = ttk.Frame(query_frame)
+        q_row1.pack(fill=tk.X, pady=(0, 4))
 
         ttk.Button(
-            btn_box,
+            q_row1,
+            text="PING_<id>",
+            command=lambda: self._send_custom_cmd(f"PING_{self.ent_diag_id.get()}"),
+        ).pack(side=tk.LEFT, padx=3)
+
+        ttk.Button(
+            q_row1,
             text="GET_VERSION_<id>",
             command=lambda: self._send_custom_cmd(f"GET_VERSION_{self.ent_diag_id.get()}"),
         ).pack(side=tk.LEFT, padx=3)
 
         ttk.Button(
-            btn_box,
+            q_row1,
             text="STATUS_D<id>",
             command=lambda: self._send_custom_cmd(f"STATUS_D{self.ent_diag_id.get()}"),
         ).pack(side=tk.LEFT, padx=3)
 
         ttk.Button(
-            btn_box,
+            q_row1,
             text="CHECK_ID_<id>",
             command=lambda: self._send_custom_cmd(f"CHECK_ID_{self.ent_diag_id.get()}"),
         ).pack(side=tk.LEFT, padx=3)
 
+        q_row2 = ttk.Frame(query_frame)
+        q_row2.pack(fill=tk.X)
+
         ttk.Button(
-            btn_box,
+            q_row2,
+            text="GET_BOARD_ID_<id>",
+            command=lambda: self._send_custom_cmd(f"GET_BOARD_ID_{self.ent_diag_id.get()}"),
+        ).pack(side=tk.LEFT, padx=3)
+
+        ttk.Button(
+            q_row2,
+            text="GET_ID_SOURCE_<id>",
+            command=lambda: self._send_custom_cmd(f"GET_ID_SOURCE_{self.ent_diag_id.get()}"),
+        ).pack(side=tk.LEFT, padx=3)
+
+        ttk.Button(
+            q_row2,
             text="GET_WIFI_STATUS_<id>",
             command=lambda: self._send_custom_cmd(f"GET_WIFI_STATUS_{self.ent_diag_id.get()}"),
         ).pack(side=tk.LEFT, padx=3)
 
         ttk.Button(
-            btn_box,
-            text="SCAN_MISMATCH",
+            q_row2,
+            text="SCAN_MISMATCH (Broadcast)",
             command=lambda: self._send_custom_cmd("SCAN_MISMATCH"),
         ).pack(side=tk.LEFT, padx=3)
 
-        # Raw Command line
-        custom_frame = ttk.Frame(diag_frame)
-        custom_frame.grid(row=2, column=0, columnspan=4, sticky=tk.EW, pady=8)
-        ttk.Label(custom_frame, text="Raw String:").pack(side=tk.LEFT, padx=(0, 4))
-        self.ent_raw_cmd = ttk.Entry(custom_frame, width=32)
+        # ── Group 2: Dispenser Motor & Dispensing ────────────────────────────
+        disp_frame = ttk.LabelFrame(scroll_content, text=" 💊 2. Dispenser Motor & Dispensing Commands ", padding=8)
+        disp_frame.pack(fill=tk.X, pady=(0, 6))
+
+        d_row = ttk.Frame(disp_frame)
+        d_row.pack(fill=tk.X)
+
+        ttk.Button(
+            d_row,
+            text="DISPENSE 1 Pill",
+            command=lambda: self._send_custom_cmd(f"DISPENSE_{self.ent_diag_id.get()}_1"),
+        ).pack(side=tk.LEFT, padx=3)
+
+        ttk.Button(
+            d_row,
+            text="DISPENSE 5 Pills",
+            command=lambda: self._send_custom_cmd(f"DISPENSE_{self.ent_diag_id.get()}_5"),
+        ).pack(side=tk.LEFT, padx=3)
+
+        ttk.Button(
+            d_row,
+            text="DISPENSE Custom Qty",
+            command=lambda: self._send_custom_cmd(f"DISPENSE_{self.ent_diag_id.get()}_{self.ent_diag_qty.get()}"),
+        ).pack(side=tk.LEFT, padx=3)
+
+        ttk.Button(
+            d_row,
+            text="⏹ RESET_D<id> (Motor Stop & Reset)",
+            style="Danger.TButton",
+            command=lambda: self._send_custom_cmd(f"RESET_D{self.ent_diag_id.get()}"),
+        ).pack(side=tk.LEFT, padx=8)
+
+        # ── Group 3: ID Source Configuration ─────────────────────────────────
+        id_frame = ttk.LabelFrame(scroll_content, text=" ⚙ 3. ID Source Configuration ", padding=8)
+        id_frame.pack(fill=tk.X, pady=(0, 6))
+
+        id_row = ttk.Frame(id_frame)
+        id_row.pack(fill=tk.X)
+
+        ttk.Button(
+            id_row,
+            text="SET_ID_SOURCE_HARD_<id> (Use Flash ID)",
+            command=lambda: self._send_custom_cmd(f"SET_ID_SOURCE_HARD_{self.ent_diag_id.get()}"),
+        ).pack(side=tk.LEFT, padx=3)
+
+        ttk.Button(
+            id_row,
+            text="SET_ID_SOURCE_BOARD_<id> (Use Hardware/DIP ID)",
+            command=lambda: self._send_custom_cmd(f"SET_ID_SOURCE_BOARD_{self.ent_diag_id.get()}"),
+        ).pack(side=tk.LEFT, padx=3)
+
+        # ── Group 4: LED Manual Overrides & Blinking ─────────────────────────
+        led_cmd_frame = ttk.LabelFrame(scroll_content, text=" 💡 4. Multi-Color LED Control & Overrides ", padding=8)
+        led_cmd_frame.pack(fill=tk.X, pady=(0, 6))
+
+        # Solid color buttons
+        led_row1 = ttk.Frame(led_cmd_frame)
+        led_row1.pack(fill=tk.X, pady=(0, 4))
+
+        ttk.Label(led_row1, text="Solid:").pack(side=tk.LEFT, padx=(0, 4))
+        colors = ["RED", "GREEN", "BLUE", "YELLOW", "ORANGE", "PURPLE", "WHITE", "OFF"]
+        for c in colors:
+            ttk.Button(
+                led_row1,
+                text=c,
+                width=7,
+                command=lambda col=c: self._send_custom_cmd(f"SET_LED_{self.ent_diag_id.get()}_{col}"),
+            ).pack(side=tk.LEFT, padx=2)
+
+        ttk.Button(
+            led_row1,
+            text="NORMAL (Release)",
+            style="Success.TButton",
+            command=lambda: self._send_custom_cmd(f"SET_LED_{self.ent_diag_id.get()}_NORMAL"),
+        ).pack(side=tk.LEFT, padx=(6, 2))
+
+        # Blink options
+        led_row2 = ttk.Frame(led_cmd_frame)
+        led_row2.pack(fill=tk.X)
+
+        ttk.Label(led_row2, text="Blink:").pack(side=tk.LEFT, padx=(0, 4))
+
+        ttk.Button(
+            led_row2,
+            text="Blink Equal (<color>_<ms>)",
+            command=lambda: self._send_custom_cmd(
+                f"SET_LED_{self.ent_diag_id.get()}_{self.combo_diag_led_color.get()}_{self.spn_diag_blink_ms.get()}"
+            ),
+        ).pack(side=tk.LEFT, padx=2)
+
+        ttk.Button(
+            led_row2,
+            text="Fast Blink (200ms)",
+            command=lambda: self._send_custom_cmd(
+                f"SET_LED_{self.ent_diag_id.get()}_{self.combo_diag_led_color.get()}_200"
+            ),
+        ).pack(side=tk.LEFT, padx=2)
+
+        ttk.Button(
+            led_row2,
+            text="Slow Blink (1000ms)",
+            command=lambda: self._send_custom_cmd(
+                f"SET_LED_{self.ent_diag_id.get()}_{self.combo_diag_led_color.get()}_1000"
+            ),
+        ).pack(side=tk.LEFT, padx=2)
+
+        # ── Group 5: Raw Command Line ────────────────────────────────────────
+        raw_frame = ttk.LabelFrame(scroll_content, text=" ⌨ 5. Custom Raw Command Line ", padding=8)
+        raw_frame.pack(fill=tk.X, pady=(0, 6))
+
+        r_box = ttk.Frame(raw_frame)
+        r_box.pack(fill=tk.X)
+
+        ttk.Label(r_box, text="Preset:").pack(side=tk.LEFT, padx=(0, 4))
+        self.combo_raw_preset = ttk.Combobox(
+            r_box,
+            values=[
+                "PING_{id}",
+                "GET_VERSION_{id}",
+                "STATUS_D{id}",
+                "CHECK_ID_{id}",
+                "GET_BOARD_ID_{id}",
+                "GET_ID_SOURCE_{id}",
+                "GET_WIFI_STATUS_{id}",
+                "SCAN_MISMATCH",
+                "DISPENSE_{id}_5",
+                "RESET_D{id}",
+                "SET_ID_SOURCE_HARD_{id}",
+                "SET_ID_SOURCE_BOARD_{id}",
+                "SET_LED_{id}_GREEN",
+                "SET_LED_{id}_RED",
+                "SET_LED_{id}_NORMAL",
+                "SET_LED_{id}_BLUE_500",
+            ],
+            width=22,
+            state="readonly",
+        )
+        self.combo_raw_preset.pack(side=tk.LEFT, padx=(0, 8))
+        self.combo_raw_preset.bind("<<ComboboxSelected>>", self._on_raw_preset_selected)
+
+        ttk.Label(r_box, text="Raw Command:").pack(side=tk.LEFT, padx=(0, 4))
+        self.ent_raw_cmd = ttk.Entry(r_box, width=32)
         self.ent_raw_cmd.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=4)
         self.ent_raw_cmd.bind("<Return>", lambda e: self._send_custom_cmd(self.ent_raw_cmd.get()))
-        ttk.Button(custom_frame, text="Send", width=8, command=lambda: self._send_custom_cmd(self.ent_raw_cmd.get())).pack(
-            side=tk.LEFT
+
+        ttk.Button(
+            r_box, text="Send", width=8, style="Accent.TButton", command=lambda: self._send_custom_cmd(self.ent_raw_cmd.get())
+        ).pack(side=tk.LEFT, padx=2)
+
+        # ── Group 6: Live Command Response & History ─────────────────────────
+        resp_frame = ttk.LabelFrame(scroll_content, text=" 📟 Command Output & Response History ", padding=8)
+        resp_frame.pack(fill=tk.BOTH, expand=True, pady=(0, 4))
+
+        # Status banner
+        banner_frame = ttk.Frame(resp_frame)
+        banner_frame.pack(fill=tk.X, pady=(0, 4))
+
+        self.lbl_diag_status = ttk.Label(banner_frame, text="● Ready", font=("Segoe UI", 9, "bold"), foreground="#666")
+        self.lbl_diag_status.pack(side=tk.LEFT)
+
+        self.lbl_diag_last_cmd = ttk.Label(banner_frame, text="", font=("Segoe UI", 9), foreground="#333")
+        self.lbl_diag_last_cmd.pack(side=tk.LEFT, padx=(16, 0))
+
+        self.lbl_diag_last_resp = ttk.Label(banner_frame, text="", font=("Segoe UI", 9, "bold"))
+        self.lbl_diag_last_resp.pack(side=tk.LEFT, padx=(16, 0))
+
+        ttk.Button(banner_frame, text="Clear", width=7, command=self._clear_diag_history).pack(side=tk.RIGHT)
+
+        # Output Text Box
+        hist_container = ttk.Frame(resp_frame)
+        hist_container.pack(fill=tk.BOTH, expand=True)
+
+        self.txt_diag_history = tk.Text(
+            hist_container,
+            height=7,
+            wrap=tk.WORD,
+            font=("Consolas", 9),
+            background="#1e1e1e",
+            foreground="#d4d4d4",
+            insertbackground="white",
         )
+        sb_diag = ttk.Scrollbar(hist_container, orient=tk.VERTICAL, command=self.txt_diag_history.yview)
+        self.txt_diag_history.configure(yscrollcommand=sb_diag.set)
+        self.txt_diag_history.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        sb_diag.pack(side=tk.RIGHT, fill=tk.Y)
+
+        self.txt_diag_history.tag_configure("TIME", foreground="#888888")
+        self.txt_diag_history.tag_configure("TX", foreground="#4fc1ff")
+        self.txt_diag_history.tag_configure("PASS", foreground="#4ec9b0", font=("Consolas", 9, "bold"))
+        self.txt_diag_history.tag_configure("FAIL", foreground="#f44747", font=("Consolas", 9, "bold"))
+
+    def _on_raw_preset_selected(self, event=None):
+        template = self.combo_raw_preset.get()
+        bid = self.ent_diag_id.get().strip() or "1"
+        rendered = template.replace("{id}", bid)
+        self.ent_raw_cmd.delete(0, tk.END)
+        self.ent_raw_cmd.insert(0, rendered)
+
+    def _clear_diag_history(self):
+        self.txt_diag_history.delete("1.0", tk.END)
+        self.lbl_diag_status.configure(text="● Cleared", foreground="#666")
+        self.lbl_diag_last_cmd.configure(text="")
+        self.lbl_diag_last_resp.configure(text="")
 
     def _apply_tree_tags(self, tree):
         tree.tag_configure("PASS", background="#e8f5e9", foreground="#1b5e20")
@@ -1409,11 +1699,31 @@ class DispenserTesterGUI(tk.Tk):
             return
 
         def _worker():
+            t0 = time.perf_counter()
             with self.bus_lock:
-                ok, resp, _ = self.bus.query(cmd, timeout=0.8, retries=2)
-            self.ui_update_queue.put(("log", f"Response: {resp} (OK: {ok})", "PASS" if ok else "FAIL"))
+                ok, resp, attempts = self.bus.query(cmd, timeout=0.8, retries=2)
+            elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            tag = "PASS" if ok else "FAIL"
+            self.ui_update_queue.put(("log", f"Response: {resp} (OK: {ok})", tag))
+            self.ui_update_queue.put(("diag_result", cmd, resp, ok, elapsed_ms, attempts))
 
         threading.Thread(target=_worker, daemon=True).start()
+
+    def _update_diag_display(self, cmd: str, resp: str, ok: bool, elapsed_ms: float, attempts: int):
+        status_text = f"✔ PASS ({elapsed_ms:.1f}ms, {attempts} try)" if ok else f"✘ TIMEOUT / NO ACK ({elapsed_ms:.1f}ms)"
+        color = "#1b5e20" if ok else "#b71c1c"
+        if hasattr(self, "lbl_diag_status"):
+            self.lbl_diag_status.configure(text=status_text, foreground=color)
+        if hasattr(self, "lbl_diag_last_cmd"):
+            self.lbl_diag_last_cmd.configure(text=f"Sent: {cmd}")
+        if hasattr(self, "lbl_diag_last_resp"):
+            self.lbl_diag_last_resp.configure(text=f"Reply: {resp}", foreground=color)
+        if hasattr(self, "txt_diag_history"):
+            ts = datetime.now().strftime("%H:%M:%S")
+            self.txt_diag_history.insert(tk.END, f"[{ts}] -> {cmd}\n", "TX")
+            tag = "PASS" if ok else "FAIL"
+            self.txt_diag_history.insert(tk.END, f"[{ts}] <- {resp}  ({elapsed_ms:.1f}ms)\n", tag)
+            self.txt_diag_history.see(tk.END)
 
     # ── Queue Processing & UI updates ────────────────────────────────────────
 
@@ -1495,6 +1805,10 @@ class DispenserTesterGUI(tk.Tk):
                 ts = datetime.now().strftime("%H:%M:%S.%f")[:-3]
                 self._append_log_view(ts, level, msg)
 
+            elif msg_type == "diag_result":
+                cmd, resp, ok, elapsed_ms, attempts = args
+                self._update_diag_display(cmd, resp, ok, elapsed_ms, attempts)
+
         self.after(50, self._process_queues)
 
     def _append_log_view(self, ts: str, level: str, msg: str):
@@ -1514,6 +1828,21 @@ class DispenserTesterGUI(tk.Tk):
             self.tree_ping.delete(item)
         self._update_stats(0, 0, 0)
         self.prog_bar["value"] = 0
+        self._set_status_msg("Ping scan grid cleared.")
+
+    def clear_led_table(self):
+        for item in self.tree_led.get_children():
+            self.tree_led.delete(item)
+        self._update_stats(0, 0, 0)
+        self.prog_bar["value"] = 0
+        self._set_status_msg("LED test grid cleared.")
+
+    def clear_dispense_table(self):
+        for item in self.tree_dispense.get_children():
+            self.tree_dispense.delete(item)
+        self._update_stats(0, 0, 0)
+        self.prog_bar["value"] = 0
+        self._set_status_msg("Dispenser test grid cleared.")
 
     def clear_log(self):
         self.txt_log.delete("1.0", tk.END)

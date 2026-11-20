@@ -84,7 +84,7 @@ class RS485BusController:
             self.disconnect()
             self._sim_buffer = []
             self._sim_attempts = {}
-            self.log("Connected to Virtual RS-485 Daisy-Chain Simulator (Boards 1-10 online, #7 flaky)", "INFO")
+            self.log("Connected to Virtual RS-485 Daisy-Chain Simulator (Boards 1-88 online, #7 flaky)", "INFO")
             return True
 
         try:
@@ -163,13 +163,11 @@ class RS485BusController:
                 try:
                     bid = int(stripped.split("_")[1])
                     self._sim_attempts[bid] = self._sim_attempts.get(bid, 0) + 1
-                    if bid in range(1, 11):
+                    if 1 <= bid <= 88:
                         if bid == 7 and self._sim_attempts[bid] == 1:
                             pass  # drop first attempt for board 7
                         else:
-                            self._sim_buffer.append(f"ONLINE_{bid}_VER_1.{bid}.0")
-                    elif bid in (15, 18):
-                        self._sim_buffer.append(f"ONLINE_{bid}_VER_2.0.1")
+                            self._sim_buffer.append(f"ONLINE_{bid}_VER_7.5.0")
                 except (ValueError, IndexError):
                     pass
             elif stripped.startswith("GET_VERSION_"):
@@ -214,11 +212,40 @@ class RS485BusController:
             elif stripped.startswith("CHECK_ID_"):
                 bid = stripped.split("_")[2]
                 self._sim_buffer.append(f"ID_MATCH_{bid}")
+            elif stripped.startswith("GET_BOARD_ID_"):
+                try:
+                    bid = stripped.split("_")[3]
+                    self._sim_buffer.append(f"BOARD_ID_{bid}_{bid}")
+                except Exception:
+                    pass
+            elif stripped.startswith("GET_ID_SOURCE_"):
+                try:
+                    bid = stripped.split("_")[3]
+                    self._sim_buffer.append(f"ID_SOURCE_HARD_{bid}")
+                except Exception:
+                    pass
+            elif stripped.startswith("SET_ID_SOURCE_HARD_"):
+                try:
+                    bid = stripped.split("_")[4]
+                    self._sim_buffer.append(f"ID_SOURCE_SET_HARD_{bid}")
+                except Exception:
+                    pass
+            elif stripped.startswith("SET_ID_SOURCE_BOARD_"):
+                try:
+                    bid = stripped.split("_")[4]
+                    self._sim_buffer.append(f"ID_SOURCE_SET_BOARD_{bid}")
+                except Exception:
+                    pass
+            elif stripped == "SCAN_MISMATCH":
+                self._sim_buffer.append("MISMATCH_REPORT_HARD_7_BOARD_4095")
             elif stripped.startswith("SET_LED_"):
-                parts = stripped.split("_")
-                bid = parts[2]
-                color = parts[3] if len(parts) > 3 else "NORMAL"
-                self._sim_buffer.append(f"ACK_LED_{bid}_{color}")
+                parts = stripped.split("_", 3)
+                if len(parts) >= 4:
+                    bid = parts[2]
+                    tail = parts[3]
+                    self._sim_buffer.append(f"ACK_LED_{bid}_{tail}")
+                else:
+                    self._sim_buffer.append("ACK_LED_1_NORMAL")
             elif stripped.startswith("GET_WIFI_STATUS_"):
                 bid = stripped.split("_")[3]
                 self._sim_buffer.append(f"WIFI_CONNECTED_{bid}_IP_192.168.1.{100 + int(bid)}")
@@ -526,3 +553,23 @@ class RS485BusController:
     def get_wifi_status(self, board_id: int) -> Tuple[bool, str]:
         """GET_WIFI_STATUS_<id> -> WIFI_CONNECTED_<id>_IP_<ip> or WIFI_DISCONNECTED_<id>"""
         return self.query(f"GET_WIFI_STATUS_{board_id}")[:2]
+
+    def get_board_id(self, board_id: int) -> Tuple[bool, str]:
+        """GET_BOARD_ID_<id> -> BOARD_ID_<id>_<boardID>"""
+        return self.query(f"GET_BOARD_ID_{board_id}", expected_pattern=rf"BOARD_ID_{board_id}")[:2]
+
+    def get_id_source(self, board_id: int) -> Tuple[bool, str]:
+        """GET_ID_SOURCE_<id> -> ID_SOURCE_HARD_<id> or ID_SOURCE_BOARD_<id>"""
+        return self.query(f"GET_ID_SOURCE_{board_id}", expected_pattern=rf"ID_SOURCE_[A-Z]+_{board_id}")[:2]
+
+    def set_id_source_hard(self, board_id: int) -> Tuple[bool, str]:
+        """SET_ID_SOURCE_HARD_<id> -> ID_SOURCE_SET_HARD_<newActiveId>"""
+        return self.query(f"SET_ID_SOURCE_HARD_{board_id}", expected_pattern=rf"ID_SOURCE_SET_HARD_")[:2]
+
+    def set_id_source_board(self, board_id: int) -> Tuple[bool, str]:
+        """SET_ID_SOURCE_BOARD_<id> -> ID_SOURCE_SET_BOARD_<newActiveId>"""
+        return self.query(f"SET_ID_SOURCE_BOARD_{board_id}", expected_pattern=rf"ID_SOURCE_SET_BOARD_")[:2]
+
+    def scan_mismatch(self) -> Tuple[bool, str]:
+        """SCAN_MISMATCH -> MISMATCH_REPORT_HARD_<hard>_BOARD_<board> (broadcast)"""
+        return self.query("SCAN_MISMATCH", timeout=1.0)[:2]

@@ -12,6 +12,10 @@ from gui_app import parse_id_range
 class TestDispenserProtocol(unittest.TestCase):
     def test_id_range_parsing(self):
         self.assertEqual(parse_id_range("1-5"), [1, 2, 3, 4, 5])
+        self.assertEqual(parse_id_range("1-22"), list(range(1, 23)))
+        self.assertEqual(parse_id_range("23-44"), list(range(23, 45)))
+        self.assertEqual(parse_id_range("45-66"), list(range(45, 67)))
+        self.assertEqual(parse_id_range("67-88"), list(range(67, 89)))
         self.assertEqual(parse_id_range("1, 3, 5"), [1, 3, 5])
         self.assertEqual(parse_id_range("1-3, 7, 10-12"), [1, 2, 3, 7, 10, 11, 12])
         self.assertEqual(parse_id_range("5-1"), [1, 2, 3, 4, 5])
@@ -53,6 +57,66 @@ class TestDispenserProtocol(unittest.TestCase):
         check_pat = r"^ID_MATCH_5$"
         self.assertTrue(re.search(check_pat, "ID_MATCH_5"))
 
+        # GET_BOARD_ID
+        board_pat = r"^BOARD_ID_5_(\d+)$"
+        self.assertTrue(re.search(board_pat, "BOARD_ID_5_42"))
+
+        # GET_ID_SOURCE
+        src_pat = r"^ID_SOURCE_(HARD|BOARD)_5$"
+        self.assertTrue(re.search(src_pat, "ID_SOURCE_HARD_5"))
+
+        # SET_ID_SOURCE
+        set_src_pat = r"^ID_SOURCE_SET_(HARD|BOARD)_5$"
+        self.assertTrue(re.search(set_src_pat, "ID_SOURCE_SET_HARD_5"))
+
+        # SET_LED with blink
+        led_blink_pat = r"^ACK_LED_5_RED_200_800$"
+        self.assertTrue(re.search(led_blink_pat, "ACK_LED_5_RED_200_800"))
+
+    def test_simulator_protocol_commands(self):
+        bus = RS485BusController(port="DEMO_SIMULATOR")
+        self.assertTrue(bus.connect())
+
+        # Test ping
+        res = bus.ping_board(1)
+        self.assertTrue(res.success)
+        self.assertIn("7.5.0", res.raw_response)
+
+        # Test GET_BOARD_ID
+        ok, resp = bus.get_board_id(1)
+        self.assertTrue(ok)
+        self.assertEqual(resp, "BOARD_ID_1_1")
+
+        # Test GET_ID_SOURCE
+        ok, resp = bus.get_id_source(1)
+        self.assertTrue(ok)
+        self.assertEqual(resp, "ID_SOURCE_HARD_1")
+
+        # Test SET_ID_SOURCE_HARD
+        ok, resp = bus.set_id_source_hard(1)
+        self.assertTrue(ok)
+        self.assertEqual(resp, "ID_SOURCE_SET_HARD_1")
+
+        # Test SET_ID_SOURCE_BOARD
+        ok, resp = bus.set_id_source_board(1)
+        self.assertTrue(ok)
+        self.assertEqual(resp, "ID_SOURCE_SET_BOARD_1")
+
+        # Test SCAN_MISMATCH
+        ok, resp = bus.scan_mismatch()
+        self.assertTrue(ok)
+        self.assertIn("MISMATCH_REPORT", resp)
+
+        # Test SET_LED blink
+        ok, resp, _ = bus.query("SET_LED_1_RED_500")
+        self.assertTrue(ok)
+        self.assertEqual(resp, "ACK_LED_1_RED_500")
+
+        # Test GET_WIFI_STATUS
+        ok, resp = bus.get_wifi_status(1)
+        self.assertTrue(ok)
+        self.assertIn("WIFI_CONNECTED_1_IP", resp)
+
     def test_dispenser_status_parsing(self):
         bus = RS485BusController(port="DEMO_SIMULATOR_COM1")
 
@@ -73,6 +137,13 @@ class TestDispenserProtocol(unittest.TestCase):
         empty_resp = ""
         first_line = empty_resp.splitlines()[0] if empty_resp.splitlines() else (empty_resp or "UNKNOWN")
         self.assertEqual(first_line, "UNKNOWN")
+
+
+    def test_gui_clear_grid_methods(self):
+        from gui_app import DispenserTesterGUI
+        self.assertTrue(callable(getattr(DispenserTesterGUI, "clear_ping_table", None)))
+        self.assertTrue(callable(getattr(DispenserTesterGUI, "clear_led_table", None)))
+        self.assertTrue(callable(getattr(DispenserTesterGUI, "clear_dispense_table", None)))
 
 
 if __name__ == "__main__":
