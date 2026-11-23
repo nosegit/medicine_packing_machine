@@ -72,11 +72,23 @@ const uint8_t SPEED_PERCENT[4] = {25,  50,  75, 100};
 #define homing_speed_pwm     HOMING_SPEED_PWM
 #define multi_carrier_speed  MULTI_CARRIER_SPEED
 
+// Motor 4 Acceleration / Deceleration Ramp Settings
+#define RAMP_INTERVAL_MS     10    // Ramp calculation interval in ms (100 Hz)
+#define RAMP_ACCEL_PWM       8.0f  // PWM increase per 10ms (0 -> 255 in ~320ms)
+#define RAMP_DECEL_PWM       10.0f // PWM decrease per 10ms (255 -> 0 in ~255ms)
+
+// Ramp State Variables
+bool          motorRunning      = false;
+uint8_t       motorDir          = 0;     // 0 = Forward, 1 = Reverse
+uint8_t       motorTargetSpeed  = 0;     // Target PWM (0 - 255)
+float         motorCurrentSpeed = 0.0f;  // Current ramping PWM (0.0 - 255.0)
+unsigned long lastRampTime      = 0;
+
 // Carrier count & Long Press settings
 const uint8_t TOTAL_CARRIERS         = 16;   // 16 carriers on the conveyor (1 full rotation)
 const unsigned long LONG_PRESS_MS    = 1000; // Hold Button 45 for >= 1s to trigger 16-carrier rotation
-// Edge filter: count triggers immediately on first edge; 2nd/3rd edge within this window is ignored
-unsigned long carrierEdgeFilterMs    = 500;  // 100ms window (rejects chatter without delaying next carrier)
+// Edge filter: ignore sensor edge within this window to reject chatter and startup retrigger
+unsigned long carrierEdgeFilterMs    = 1500;  // 250ms window (rejects chatter/retrigger without delaying next carrier)
 
 enum class Motor4State {
   STOPPED,
@@ -107,6 +119,11 @@ void home_update();
 void serial_update();
 void print_sensor_status();
 void startHoming(uint8_t carriers);
+void motor_ramp_update();
+void setMotorDrive(uint8_t dir, uint8_t speed);
+void setMotorSpeed(uint8_t speed);
+void stopMotorRamp();
+void stopMotorImmediate();
 
 void setup() {
   blink.begin();
@@ -117,7 +134,8 @@ void setup() {
   motor1.setSpeed(255);
 
   motor4.begin();
-  motor4.setSpeed(SPEED_LEVELS[0]);
+  motor4.setSpeed(0);
+  motor4.stop();
 
   // Initialize all photo sensors (as in station_test.cpp)
   for (int i = 0; i < 5; i++) {
@@ -134,10 +152,10 @@ void setup() {
   pinMode(BTN_STEP_DIR_FALSE, INPUT);
 
   Serial.println("=== Station Test Home (Conveyor Homing & Full Rotation Ready) ===");
-  Serial.println("Btn 44: Motor 4 (Conveyor) REVERSE [dir 1] (Cycle 25% / 50% / 75% / 100%)");
-  Serial.println("Btn 45: SHORT PRESS = SET HOME | LONG PRESS (1s) = FULL ROTATION (16 carriers)");
-  Serial.println("Btn 46: Motor 4 (Conveyor) STOP / Cancel Homing");
-  Serial.println("Btn 47: Motor 4 (Conveyor) FORWARD [dir 0] (Cycle 25% / 50% / 75% / 100%)");
+  Serial.println("Btn 44: Motor 4 (Conveyor) REVERSE [dir 1] (Cycle 25% / 50% / 75% / 100%, Ramped)");
+  Serial.println("Btn 45: SHORT PRESS = SET HOME | LONG PRESS (1s) = FULL ROTATION (16 carriers, ramp up/down)");
+  Serial.println("Btn 46: Motor 4 (Conveyor) STOP / Cancel Homing (Ramped deceleration)");
+  Serial.println("Btn 47: Motor 4 (Conveyor) FORWARD [dir 0] (Cycle 25% / 50% / 75% / 100%, Ramped)");
   Serial.println("Serial commands: 'H' = Home (1) | 'C' = Full Rotation (16) | '+' / '-' = Speed | 'F' = Fwd | 'B' = Rev | 'S' = Stop | 'R' = Read sensors");
   Serial.print("Homing target sensor: Photo [");
   Serial.print(HOME_SENSOR_INDEX);
@@ -148,12 +166,18 @@ void setup() {
   Serial.print(", Multi-carrier PWM: ");
   Serial.print(MULTI_CARRIER_SPEED);
   Serial.println(")");
+  Serial.print("Ramp: Accel +");
+  Serial.print((int)(RAMP_ACCEL_PWM * 100));
+  Serial.print(" PWM/s, Decel -");
+  Serial.print((int)(RAMP_DECEL_PWM * 100));
+  Serial.println(" PWM/s");
 }
 
 void loop() {
   blink.update();
   button_update();
   home_update();
+  motor_ramp_update();
   serial_update();
 }
 
@@ -183,11 +207,9 @@ void button_update() {
       m4State = Motor4State::REVERSE;
       m4RevSpeedIdx = 0;
     }
-    motor4.setDir(1); // REVERSE: dir = 1
-    motor4.setSpeed(SPEED_LEVELS[m4RevSpeedIdx]);
-    motor4.move();
+    setMotorDrive(1, SPEED_LEVELS[m4RevSpeedIdx]);
 
-    Serial.print("Button (44): Motor 4 REVERSE Speed: ");
+    Serial.print("Button (44): Motor 4 REVERSE Target Speed: ");
     Serial.print(SPEED_PERCENT[m4RevSpeedIdx]);
     Serial.print("% (PWM: ");
     Serial.print(SPEED_LEVELS[m4RevSpeedIdx]);
@@ -223,8 +245,8 @@ void button_update() {
 
   // 3. Button 46: Stop Motor 4 (Conveyor) / Cancel Homing
   if (checkButton(BTN_STOP_STEP, lastBtn46, debounce46)) {
-    Serial.println("Button (46): Motor 4 STOPPED (Homing/Rotation cancelled)");
-    motor4.stop();
+    Serial.println("Button (46): Motor 4 STOPPING (Ramping down)");
+    stopMotorRamp();
     m4State = Motor4State::STOPPED;
     isHoming = false;
     currentCarrierCount = 0;
@@ -242,11 +264,9 @@ void button_update() {
       m4State = Motor4State::FORWARD;
       m4FwdSpeedIdx = 0;
     }
-    motor4.setDir(0); // FORWARD: dir = 0
-    motor4.setSpeed(SPEED_LEVELS[m4FwdSpeedIdx]);
-    motor4.move();
+    setMotorDrive(0, SPEED_LEVELS[m4FwdSpeedIdx]);
 
-    Serial.print("Button (47): Motor 4 FORWARD Speed: ");
+    Serial.print("Button (47): Motor 4 FORWARD Target Speed: ");
     Serial.print(SPEED_PERCENT[m4FwdSpeedIdx]);
     Serial.print("% (PWM: ");
     Serial.print(SPEED_LEVELS[m4FwdSpeedIdx]);
@@ -263,26 +283,24 @@ void startHoming(uint8_t carriers) {
 
   targetCarrierCount = carriers;
   currentCarrierCount = 0;
-  lastCarrierDetectTime = millis() - carrierEdgeFilterMs; // Allow immediate first detection
+  lastCarrierDetectTime = millis(); // Ignore sensor edges for carrierEdgeFilterMs after start to prevent retriggering same carrier
   isHoming = true;
   prevHomeSensorDetected = photo_sensors[HOME_SENSOR_INDEX].isDetected();
 
   uint8_t runSpeed = (carriers > 1) ? MULTI_CARRIER_SPEED : HOMING_SPEED_PWM;
 
   m4State = Motor4State::FORWARD;
-  motor4.setDir(0); // FORWARD: dir = 0
-  motor4.setSpeed(runSpeed);
-  motor4.move();
+  setMotorDrive(0, runSpeed);
 
   if (carriers > 1) {
     Serial.println("==================================================");
     Serial.print(">>> LONG PRESS: FULL ROTATION started (Target: ");
     Serial.print(carriers);
-    Serial.print(" carriers, PWM: ");
+    Serial.print(" carriers, Target PWM: ");
     Serial.print(runSpeed);
-    Serial.println(") <<<");
+    Serial.println(", Ramping Up...) <<<");
   } else {
-    Serial.print(">>> SHORT PRESS: SET HOME started -> Moving conveyor FORWARD (PWM: ");
+    Serial.print(">>> SHORT PRESS: SET HOME started -> Ramping to HOMING_SPEED_PWM (");
     Serial.print(HOMING_SPEED_PWM);
     Serial.println(") to find home...");
   }
@@ -306,7 +324,7 @@ void home_update() {
         Serial.println(targetCarrierCount);
 
         if (currentCarrierCount >= targetCarrierCount) {
-          motor4.stop();
+          stopMotorImmediate();
           m4State = Motor4State::STOPPED;
           isHoming = false;
 
@@ -324,6 +342,14 @@ void home_update() {
           }
           Serial.println(">>> Conveyor STOPPED at target position.");
           Serial.println("==================================================");
+        } else if (targetCarrierCount > 1 && currentCarrierCount == targetCarrierCount - 1) {
+          // Ramp down on approach to last carrier to eliminate inertia
+          setMotorSpeed(HOMING_SPEED_PWM);
+          Serial.print(">>> Approaching last carrier (");
+          Serial.print(targetCarrierCount);
+          Serial.print("): Ramping down to HOMING_SPEED_PWM (PWM: ");
+          Serial.print(HOMING_SPEED_PWM);
+          Serial.println(") to eliminate inertia...");
         }
       } else {
         Serial.print("Ignored 2nd/bounce edge within window (");
@@ -338,6 +364,69 @@ void home_update() {
   prevHomeSensorDetected = currentDetected;
 }
 
+// --- MOTOR 4 RAMP CONTROL FUNCTIONS ---
+void setMotorDrive(uint8_t dir, uint8_t speed) {
+  if (motorRunning && motorDir != dir && motorCurrentSpeed > 20.0f) {
+    motorCurrentSpeed = 0.0f;
+    motor4.setSpeed(0);
+  }
+  motorDir = dir;
+  motorTargetSpeed = speed;
+  motorRunning = true;
+  motor4.setDir(dir);
+  motor4.setSpeed((uint8_t)motorCurrentSpeed);
+  motor4.move();
+}
+
+void setMotorSpeed(uint8_t speed) {
+  motorTargetSpeed = speed;
+  if (!motorRunning) {
+    motorRunning = true;
+    motor4.move();
+  }
+}
+
+void stopMotorRamp() {
+  motorRunning = false;
+  motorTargetSpeed = 0;
+}
+
+void stopMotorImmediate() {
+  motorRunning = false;
+  motorTargetSpeed = 0;
+  motorCurrentSpeed = 0.0f;
+  motor4.stop();
+}
+
+void motor_ramp_update() {
+  unsigned long now = millis();
+  if (now - lastRampTime < RAMP_INTERVAL_MS) {
+    return;
+  }
+  lastRampTime = now;
+
+  float targetPWM = motorRunning ? (float)motorTargetSpeed : 0.0f;
+
+  if (motorCurrentSpeed < targetPWM) {
+    motorCurrentSpeed += RAMP_ACCEL_PWM;
+    if (motorCurrentSpeed > targetPWM) {
+      motorCurrentSpeed = targetPWM;
+    }
+    motor4.setSpeed((uint8_t)motorCurrentSpeed);
+  } else if (motorCurrentSpeed > targetPWM) {
+    motorCurrentSpeed -= RAMP_DECEL_PWM;
+    if (motorCurrentSpeed < targetPWM) {
+      motorCurrentSpeed = targetPWM;
+    }
+    motor4.setSpeed((uint8_t)motorCurrentSpeed);
+  }
+
+  // Once decelerated to 0 when stopped, engage electronic brake
+  if (!motorRunning && motorCurrentSpeed <= 0.0f) {
+    motor4.stop();
+  }
+}
+
 // --- OPTIONAL SERIAL INTERACTION ---
 void serial_update() {
   if (Serial.available() > 0) {
@@ -349,7 +438,7 @@ void serial_update() {
     } else if (c == '+' || c == '=') {
       m4FwdSpeedIdx = (m4FwdSpeedIdx + 1) % 4;
       if (m4State == Motor4State::FORWARD && !isHoming) {
-        motor4.setSpeed(SPEED_LEVELS[m4FwdSpeedIdx]);
+        setMotorSpeed(SPEED_LEVELS[m4FwdSpeedIdx]);
       }
       Serial.print("Forward Speed set to: ");
       Serial.print(SPEED_PERCENT[m4FwdSpeedIdx]);
@@ -357,7 +446,7 @@ void serial_update() {
     } else if (c == '-' || c == '_') {
       m4FwdSpeedIdx = (m4FwdSpeedIdx + 3) % 4;
       if (m4State == Motor4State::FORWARD && !isHoming) {
-        motor4.setSpeed(SPEED_LEVELS[m4FwdSpeedIdx]);
+        setMotorSpeed(SPEED_LEVELS[m4FwdSpeedIdx]);
       }
       Serial.print("Forward Speed set to: ");
       Serial.print(SPEED_PERCENT[m4FwdSpeedIdx]);
@@ -376,21 +465,17 @@ void serial_update() {
       isHoming = false;
       currentCarrierCount = 0;
       m4State = Motor4State::FORWARD;
-      motor4.setDir(0); // FORWARD: dir = 0
-      motor4.setSpeed(SPEED_LEVELS[m4FwdSpeedIdx]);
-      motor4.move();
-      Serial.println("Serial: Conveyor FORWARD");
+      setMotorDrive(0, SPEED_LEVELS[m4FwdSpeedIdx]);
+      Serial.println("Serial: Conveyor FORWARD (Ramping Up)");
     } else if (c == 'B' || c == 'b') {
       isHoming = false;
       currentCarrierCount = 0;
       m4State = Motor4State::REVERSE;
-      motor4.setDir(1); // REVERSE: dir = 1
-      motor4.setSpeed(SPEED_LEVELS[m4RevSpeedIdx]);
-      motor4.move();
-      Serial.println("Serial: Conveyor REVERSE");
+      setMotorDrive(1, SPEED_LEVELS[m4RevSpeedIdx]);
+      Serial.println("Serial: Conveyor REVERSE (Ramping Up)");
     } else if (c == 'S' || c == 's') {
-      Serial.println("Serial: Conveyor STOPPED (Homing/Rotation cancelled)");
-      motor4.stop();
+      Serial.println("Serial: Conveyor STOPPING (Ramping down)");
+      stopMotorRamp();
       m4State = Motor4State::STOPPED;
       isHoming = false;
       currentCarrierCount = 0;
