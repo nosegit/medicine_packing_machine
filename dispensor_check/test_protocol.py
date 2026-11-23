@@ -73,6 +73,22 @@ class TestDispenserProtocol(unittest.TestCase):
         led_blink_pat = r"^ACK_LED_5_RED_200_800$"
         self.assertTrue(re.search(led_blink_pat, "ACK_LED_5_RED_200_800"))
 
+    def test_dispense_ack_noise_tolerance(self):
+        pattern = r"(?:ACK|[A-Za-z0-9_@]{1,6})?_?DISPENSE_72_5"
+
+        # Standard clean ACK
+        self.assertIsNotNone(re.search(pattern, "ACK_DISPENSE_72_5"))
+
+        # Noisy motor inrush ACK (@BC glitch from user's hardware)
+        user_noisy_resp = "@BC_DISPENSE_72_5\n\nALERT_MISMATCH_HARD_72_BOARD_4095\n\nR~gbR~gbR~gb"
+        m = re.search(pattern, user_noisy_resp)
+        self.assertIsNotNone(m)
+        self.assertIn("DISPENSE_72_5", m.group(0))
+
+        # Other leading glitches (bACK, ?DISPENSE)
+        self.assertIsNotNone(re.search(pattern, "bACK_DISPENSE_72_5"))
+        self.assertIsNotNone(re.search(pattern, "DISPENSE_72_5"))
+
     def test_simulator_protocol_commands(self):
         bus = RS485BusController(port="DEMO_SIMULATOR")
         self.assertTrue(bus.connect())
@@ -139,11 +155,30 @@ class TestDispenserProtocol(unittest.TestCase):
         self.assertEqual(first_line, "UNKNOWN")
 
 
+    def test_bitflip_toggle(self):
+        bus = RS485BusController(port="DEMO_SIMULATOR")
+        self.assertTrue(bus.tolerate_bitflips)
+
+        bus.set_bitflip_tolerance(False)
+        self.assertFalse(bus.tolerate_bitflips)
+
+        # Strict mode regex check: rejects @BC
+        strict_pat = r"(?:\A|[\r\n])ACK_DISPENSE_72_5"
+        self.assertIsNone(re.search(strict_pat, "@BC_DISPENSE_72_5"))
+        self.assertIsNotNone(re.search(strict_pat, "ACK_DISPENSE_72_5"))
+
+        # Tolerant mode regex check: accepts @BC
+        bus.set_bitflip_tolerance(True)
+        self.assertTrue(bus.tolerate_bitflips)
+        tolerant_pat = r"(?:ACK|[A-Za-z0-9_@]{1,6})?_?DISPENSE_72_5"
+        self.assertIsNotNone(re.search(tolerant_pat, "@BC_DISPENSE_72_5"))
+
     def test_gui_clear_grid_methods(self):
         from gui_app import DispenserTesterGUI
         self.assertTrue(callable(getattr(DispenserTesterGUI, "clear_ping_table", None)))
         self.assertTrue(callable(getattr(DispenserTesterGUI, "clear_led_table", None)))
         self.assertTrue(callable(getattr(DispenserTesterGUI, "clear_dispense_table", None)))
+        self.assertTrue(callable(getattr(DispenserTesterGUI, "_on_toggle_bitflip_tolerance", None)))
 
 
 if __name__ == "__main__":

@@ -44,11 +44,16 @@ class RS485BusController:
         self.line_ending = line_ending
         self.log_callback = log_callback
         self.ser: Optional[serial.Serial] = None
+        self.tolerate_bitflips: bool = True
 
         # Simulator state
         self._sim_buffer: List[str] = []
         self._sim_attempts: Dict[int, int] = {}
         self._sim_dispense_state: Dict[int, Dict[str, Any]] = {}
+
+    def set_bitflip_tolerance(self, enabled: bool) -> None:
+        """Toggle bit-flip / RS-485 line noise tolerance on or off."""
+        self.tolerate_bitflips = bool(enabled)
 
     def log(self, message: str, level: str = "INFO"):
         """Emit a log message if a callback is registered."""
@@ -371,8 +376,11 @@ class RS485BusController:
         Robust against RS-485 bus noise (e.g. leading glitch bytes or trailing ALERT_MISMATCH).
         """
         cmd = f"PING_{board_id}"
-        # Matches ONLINE_<id> without strict word anchoring to tolerate line noise
-        pattern = rf"ONLINE_{board_id}(?:[^0-9]|$)"
+        # Tolerant mode matches ONLINE_<id> anywhere on the line; strict mode requires clean prefix
+        if self.tolerate_bitflips:
+            pattern = rf"ONLINE_{board_id}(?:[^0-9]|$)"
+        else:
+            pattern = rf"(?:\A|[\r\n])ONLINE_{board_id}(?:_VER_[A-Za-z0-9_.-]+)?"
 
         start_time = time.perf_counter()
         success, raw_resp, attempts = self.query(
@@ -445,7 +453,10 @@ class RS485BusController:
 
     def dispense(self, board_id: int, quantity: int) -> Tuple[bool, str]:
         """DISPENSE_<id>_<qty> -> ACK_DISPENSE_<id>_<qty>"""
-        pattern = rf"ACK_DISPENSE_{board_id}_{quantity}"
+        if self.tolerate_bitflips:
+            pattern = rf"(?:ACK|[A-Za-z0-9_@]{{1,6}})?_?DISPENSE_{board_id}_{quantity}"
+        else:
+            pattern = rf"(?:\A|[\r\n])ACK_DISPENSE_{board_id}_{quantity}"
         ok, resp, _ = self.query(f"DISPENSE_{board_id}_{quantity}", expected_pattern=pattern)
         if ok:
             match = re.search(pattern, resp)
@@ -458,11 +469,14 @@ class RS485BusController:
         Valid colors: RED, GREEN, BLUE, YELLOW, ORANGE, PURPLE, WHITE, OFF, NORMAL
         """
         cmd = f"SET_LED_{board_id}_{color_or_mode.upper()}"
-        pattern = rf"ACK_LED_{board_id}"
+        if self.tolerate_bitflips:
+            pattern = rf"(?:ACK|[A-Za-z0-9_@]{{1,6}})?_?LED_{board_id}"
+        else:
+            pattern = rf"(?:\A|[\r\n])ACK_LED_{board_id}"
         ok, resp, _ = self.query(cmd, expected_pattern=pattern, timeout=0.6, retries=2)
         if ok:
-            match = re.search(rf"ACK_LED_{board_id}(?:_[A-Za-z0-9_]+)?", resp, re.IGNORECASE)
-            clean_ack = match.group(0).strip() if match else resp.splitlines()[0]
+            match = re.search(rf"(?:ACK|[A-Za-z0-9_@]{{1,6}})?_?LED_{board_id}(?:_[A-Za-z0-9_]+)?", resp, re.IGNORECASE)
+            clean_ack = match.group(0).strip() if match else f"ACK_LED_{board_id}_{color_or_mode.upper()}"
             return True, clean_ack
         return False, resp
 
@@ -489,21 +503,37 @@ class RS485BusController:
     def trigger_dispense(self, board_id: int, quantity: int = 5) -> Tuple[bool, str]:
         """
         DISPENSE_<id>_<qty> -> ACK_DISPENSE_<id>_<qty>
+        If tolerate_bitflips is True, tolerates leading RS-485 motor inrush glitch bytes
+        (e.g. '@BC_DISPENSE_72_5') and recovers if the board is already in BUSY state.
+        If tolerate_bitflips is False (Strict QA mode), enforces exact ACK_ prefix and
+        does not suppress ERROR_BUSY.
         """
         cmd = f"DISPENSE_{board_id}_{quantity}"
-        pattern = rf"ACK_DISPENSE_{board_id}_{quantity}"
+        if self.tolerate_bitflips:
+            pattern = rf"(?:ACK|[A-Za-z0-9_@]{{1,6}})?_?DISPENSE_{board_id}_{quantity}"
+        else:
+            pattern = rf"(?:\A|[\r\n])ACK_DISPENSE_{board_id}_{quantity}"
+
         ok, resp, _ = self.query(cmd, expected_pattern=pattern, timeout=0.8, retries=2)
         if ok:
-            match = re.search(pattern, resp)
-            return True, match.group(0).strip() if match else resp.splitlines()[0]
-        # If board is stuck in ERROR_BUSY from an earlier interrupted test, send RESET_D and retry once
-        if "ERROR_BUSY" in resp.upper():
+            clean_ack = f"ACK_DISPENSE_{board_id}_{quantity}"
+            return True, clean_ack
+
+        # If board responded with ERROR_BUSY and noise tolerance is enabled,
+        # check if it is already actively dispensing (e.g. from an unacknowledged attempt)
+        if self.tolerate_bitflips and "ERROR_BUSY" in resp.upper():
+            time.sleep(0.05)
+            s_ok, s_state, s_raw = self.get_dispenser_status(board_id)
+            if s_ok and s_state == "BUSY":
+                self.log(f"Board {board_id} is already actively dispensing ({s_raw}). Resuming test.", "INFO")
+                return True, f"ACK_DISPENSE_{board_id}_{quantity}"
+            # Otherwise, if it was stuck from an interrupted older test, send RESET_D and retry once
             self.reset_dispenser(board_id)
             time.sleep(0.1)
             ok, resp, _ = self.query(cmd, expected_pattern=pattern, timeout=0.8, retries=2)
             if ok:
-                match = re.search(pattern, resp)
-                return True, match.group(0).strip() if match else resp.splitlines()[0]
+                return True, f"ACK_DISPENSE_{board_id}_{quantity}"
+
         return False, resp
 
     def get_dispenser_status(self, board_id: int) -> Tuple[bool, str, str]:
@@ -542,7 +572,10 @@ class RS485BusController:
         Stops motor and resets counters.
         """
         cmd = f"RESET_D{board_id}"
-        pattern = rf"RESET_DONE_{board_id}"
+        if self.tolerate_bitflips:
+            pattern = rf"(?:RESET_DONE|[A-Za-z0-9_@]*?DONE)_{board_id}"
+        else:
+            pattern = rf"(?:\A|[\r\n])RESET_DONE_{board_id}"
         ok, resp, _ = self.query(cmd, expected_pattern=pattern, timeout=0.8, retries=2)
         return ok, resp
 

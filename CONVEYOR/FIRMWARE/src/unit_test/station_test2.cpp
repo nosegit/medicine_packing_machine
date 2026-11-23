@@ -113,7 +113,7 @@ void button_update() {
       m4State = Motor4State::FORWARD;
       m4FwdSpeedIdx = 0;
     }
-    motor4.setDir(0);
+    motor4.setDir(1);
     motor4.setSpeed(SPEED_LEVELS[m4FwdSpeedIdx]);
     motor4.move();
 
@@ -156,7 +156,7 @@ void button_update() {
       m4State = Motor4State::REVERSE;
       m4RevSpeedIdx = 0;
     }
-    motor4.setDir(1);
+    motor4.setDir(0);
     motor4.setSpeed(SPEED_LEVELS[m4RevSpeedIdx]);
     motor4.move();
 

@@ -20,6 +20,25 @@ from typing import List, Optional, Dict, Any
 
 from dispenser_protocol import RS485BusController, PingResult
 
+try:
+    import colorama
+    from colorama import Fore, Style
+    colorama.init(autoreset=True)
+    HAS_COLOR = True
+except ImportError:
+    HAS_COLOR = False
+
+COLOR_MAP = {
+    "TX": Fore.CYAN if HAS_COLOR else "",
+    "RX": Fore.YELLOW if HAS_COLOR else "",
+    "PASS": Fore.GREEN if HAS_COLOR else "",
+    "FAIL": Fore.RED if HAS_COLOR else "",
+    "ERROR": Fore.RED if HAS_COLOR else "",
+    "WARN": Fore.LIGHTYELLOW_EX if HAS_COLOR else "",
+    "RETRY": Fore.MAGENTA if HAS_COLOR else "",
+    "INFO": Fore.WHITE if HAS_COLOR else "",
+}
+
 
 def parse_id_range(range_str: str) -> List[int]:
     """Parse string ranges like '1-20', '1,2,5-10', or '1 2 3'."""
@@ -77,6 +96,10 @@ class DispenserTesterGUI(tk.Tk):
         # LED Cycle thread control
         self.led_cycle_stop = threading.Event()
 
+        # Bit-flip / Noise Tolerance setting (default: True)
+        self.chk_bitflip_tolerance = tk.BooleanVar(value=True)
+        self.bus.set_bitflip_tolerance(self.chk_bitflip_tolerance.get())
+
         # Build UI layout
         self._build_ui()
 
@@ -85,6 +108,11 @@ class DispenserTesterGUI(tk.Tk):
 
         # Populate serial ports on startup
         self.refresh_ports()
+        self._print_terminal(
+            datetime.now().strftime("%H:%M:%S.%f")[:-3],
+            "INFO",
+            "GUI window initialized and ready.",
+        )
 
     def _configure_styles(self):
         self.style.configure("Treeview", font=("Segoe UI", 9), rowheight=26)
@@ -246,6 +274,14 @@ class DispenserTesterGUI(tk.Tk):
         self.spn_inter_delay = ttk.Spinbox(timing_frame, from_=10, to=1000, increment=10, width=8)
         self.spn_inter_delay.set(120)
         self.spn_inter_delay.grid(row=2, column=1, sticky=tk.W, pady=2)
+
+        chk_bitflip = ttk.Checkbutton(
+            timing_frame,
+            text="Tolerate Bit-Flip / Noise (@BC)",
+            variable=self.chk_bitflip_tolerance,
+            command=self._on_toggle_bitflip_tolerance,
+        )
+        chk_bitflip.grid(row=3, column=0, columnspan=2, sticky=tk.W, pady=(4, 2))
 
         # Global Stop Button
         self.btn_global_stop = ttk.Button(
@@ -476,6 +512,14 @@ class DispenserTesterGUI(tk.Tk):
         self.spn_single_dispense_id = ttk.Spinbox(config_bar, from_=1, to=255, width=5)
         self.spn_single_dispense_id.set(1)
         self.spn_single_dispense_id.pack(side=tk.LEFT, padx=(0, 14))
+
+        chk_bitflip_tab3 = ttk.Checkbutton(
+            config_bar,
+            text="Tolerate Bit-Flip Noise (@BC)",
+            variable=self.chk_bitflip_tolerance,
+            command=self._on_toggle_bitflip_tolerance,
+        )
+        chk_bitflip_tab3.pack(side=tk.LEFT, padx=(0, 14))
 
         self.btn_reset_dispenser = ttk.Button(
             config_bar,
@@ -1006,6 +1050,12 @@ class DispenserTesterGUI(tk.Tk):
         self.ent_start_id.set(start)
         self.ent_end_id.set(end)
         self.ent_custom_ids.delete(0, tk.END)
+
+    def _on_toggle_bitflip_tolerance(self):
+        enabled = self.chk_bitflip_tolerance.get()
+        self.bus.set_bitflip_tolerance(enabled)
+        mode = "ENABLED (Tolerates @BC motor-inrush bit-flips & busy auto-recovery)" if enabled else "DISABLED (Strict QA mode: exact ACK matching)"
+        self.bus.log(f"Bit-flip / noise tolerance: {mode}", "INFO")
 
     def _get_target_ids(self) -> List[int]:
         custom = self.ent_custom_ids.get().strip()
@@ -1817,6 +1867,19 @@ class DispenserTesterGUI(tk.Tk):
         self.txt_log.insert(tk.END, f"[{level:<5}] {msg}\n", tag)
         if self.chk_autoscroll.get():
             self.txt_log.see(tk.END)
+        self._print_terminal(ts, level, msg)
+
+    def _print_terminal(self, ts: str, level: str, msg: str):
+        try:
+            if sys.stdout is not None:
+                tag = level.upper() if level.upper() in ("TX", "RX", "PASS", "FAIL", "RETRY", "INFO", "WARN", "ERROR") else "INFO"
+                if HAS_COLOR and tag in COLOR_MAP and COLOR_MAP[tag]:
+                    sys.stdout.write(f"[{ts}] [{COLOR_MAP[tag]}{level:<5}{Style.RESET_ALL}] {msg}\n")
+                else:
+                    sys.stdout.write(f"[{ts}] [{level:<5}] {msg}\n")
+                sys.stdout.flush()
+        except Exception:
+            pass
 
     def _update_stats(self, total: int, passed: int, failed: int):
         self.lbl_stat_total.configure(text=str(total))
@@ -1892,6 +1955,11 @@ class DispenserTesterGUI(tk.Tk):
 
 def main():
     try:
+        if sys.stdout is not None:
+            print("=" * 65, flush=True)
+            print("  ESP32 RS-485 Daisy-Chain Bus Tester & QA Suite", flush=True)
+            print("  Live terminal logging stream active:", flush=True)
+            print("=" * 65, flush=True)
         app = DispenserTesterGUI()
         app.mainloop()
     except Exception as e:
