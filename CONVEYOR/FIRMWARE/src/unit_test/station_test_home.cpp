@@ -1,26 +1,32 @@
 #include <Arduino.h>
 #include "Blinker.h"
 #include "L298NDriver.h"
+#include "IBT2Driver.h"
 #include "E18Sensor.h"
 
 /* Blinker Heartbeat */
 Blinker blink;
 
 /*
- * Linear Motor Pins (Same pins as station_test2.cpp & station_test.cpp)
- * Motor 1 (Station 1): EN 4, IN1 24, IN2 25
- * Motor 4 (Station 3 / Conveyor): EN 6, IN1 28, IN2 29
+ * Motor Pin Mapping:
+ * Motor 1 (Station 1): L298N driver on EN 4, IN1 24, IN2 25
+ * Motor 4 (Conveyor): IBT-2 driver (BTS7960)
+ *   Pin 21: r_pwm (Forward PWM)
+ *   Pin 20: l_pwm (Reverse PWM)
+ *   Pin 19: r_en  (Right Enable)
+ *   Pin 18: l_en  (Left Enable)
  */
-#define M1_EN  4
-#define M1_IN1 24
-#define M1_IN2 25
+#define M1_EN    4
+#define M1_IN1   24
+#define M1_IN2   25
 
-#define M4_EN  6
-#define M4_IN1 28
-#define M4_IN2 29
+#define M4_R_PWM 21
+#define M4_L_PWM 20
+#define M4_R_EN  19
+#define M4_L_EN  18
 
 L298NDriver motor1(M1_EN, M1_IN1, M1_IN2);
-L298NDriver motor4(M4_EN, M4_IN1, M4_IN2);
+IBT2Driver  motor4(M4_R_PWM, M4_L_PWM, M4_R_EN, M4_L_EN);
 
 /*
  * Photoelectric Sensor Pins (E18 Infrared - as in station_test.cpp)
@@ -152,6 +158,7 @@ void setup() {
   motor1.setSpeed(255);
 
   motor4.begin();
+  motor4.setRampRates(255.0f, 255.0f, 255.0f); // Allow external tuned ramp control
   motor4.setSpeed(0);
   motor4.stop();
 
@@ -169,7 +176,8 @@ void setup() {
   pinMode(BTN_STOP_STEP, INPUT);
   pinMode(BTN_STEP_DIR_FALSE, INPUT);
 
-  Serial.println("=== Station Test Home (Move N Carrier & Homing Controller) ===");
+  Serial.println("=== Station Test Home (Move N Carrier & Homing Controller - IBT-2) ===");
+  Serial.println("Conveyor Driver: IBT-2 (Pins: 21 RPWM, 20 LPWM, 19 R_EN, 18 L_EN)");
   Serial.println("Function: move_n_carrier(n) | For Home: move_n_carrier(16)");
   Serial.println("Btn 44: Motor 4 REVERSE [dir 1] (Cycle 25% / 50% / 75% / 100%, Ramped)");
   Serial.println("Btn 45: SHORT PRESS = Move 1 Carrier | LONG PRESS (1s) = HOME (16 Carriers)");
@@ -201,6 +209,7 @@ void loop() {
   button_update();
   carrier_motion_update();
   motor_ramp_update();
+  motor4.update(); // Maintain IBT-2 soft PWM and continuous enable
   serial_update();
 }
 
@@ -470,7 +479,7 @@ void stopMotorImmediate() {
   motorRunning = false;
   motorTargetSpeed = 0;
   motorCurrentSpeed = 0.0f;
-  motor4.stop();
+  motor4.brake(); // Active low-side dynamic brake on IBT-2
 }
 
 void motor_ramp_update() {
@@ -496,9 +505,9 @@ void motor_ramp_update() {
     motor4.setSpeed((uint8_t)motorCurrentSpeed);
   }
 
-  // Once decelerated to 0 when stopped, engage electronic brake
+  // Once decelerated to 0 when stopped, engage electronic dynamic brake
   if (!motorRunning && motorCurrentSpeed <= 0.0f) {
-    motor4.stop();
+    motor4.brake();
   }
 }
 
