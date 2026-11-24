@@ -22,7 +22,13 @@ void L298NDriver::setSpeed(uint8_t speed) {
   
   // If already moving, update the speed instantly
   if (isRunning) {
-    analogWrite(enPin, currentSpeed);
+    if (currentSpeed == 255) {
+      digitalWrite(enPin, HIGH);
+    } else if (currentSpeed == 0) {
+      digitalWrite(enPin, LOW);
+    } else {
+      analogWrite(enPin, currentSpeed);
+    }
   }
 }
 
@@ -43,15 +49,31 @@ void L298NDriver::move() {
   digitalWrite(in1Pin, currentDir == 1 ? HIGH : LOW);
   digitalWrite(in2Pin, currentDir == 1 ? LOW : HIGH);
   
-  // Apply power
-  analogWrite(enPin, currentSpeed);
+  // Apply power - if 255 (max speed), pin is driven continuously HIGH (100% full VCC rail)
+  if (currentSpeed == 255) {
+    digitalWrite(enPin, HIGH);
+  } else if (currentSpeed == 0) {
+    digitalWrite(enPin, LOW);
+  } else {
+    analogWrite(enPin, currentSpeed);
+  }
 }
 
 void L298NDriver::stop() {
   isRunning = false;
   
-  // Electronic brake
+  // Coast / free-wheel: power cut, outputs LOW
   digitalWrite(in1Pin, LOW);
   digitalWrite(in2Pin, LOW);
-  analogWrite(enPin, 0);
+  digitalWrite(enPin, LOW);
+}
+
+void L298NDriver::brake(bool highSide) {
+  isRunning = false;
+  
+  // Active dynamic brake: short motor terminals together while EN is held continuously HIGH
+  uint8_t pinState = highSide ? HIGH : LOW;
+  digitalWrite(in1Pin, pinState);
+  digitalWrite(in2Pin, pinState);
+  digitalWrite(enPin, HIGH);
 }

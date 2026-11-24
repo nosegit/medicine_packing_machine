@@ -73,15 +73,18 @@ const uint8_t SPEED_PERCENT[4] = {25,  50,  75, 100};
 #define multi_carrier_speed  MULTI_CARRIER_SPEED
 
 // Motor 4 Acceleration / Deceleration Ramp Settings
-#define RAMP_INTERVAL_MS     20    // Ramp calculation interval in ms (100 Hz)
-#define RAMP_ACCEL_PWM       8.0f  // PWM increase per 10ms (0 -> 255 in ~320ms)
-#define RAMP_DECEL_PWM       1.5f // PWM decrease per 10ms (255 -> 0 in ~255ms)
+#define RAMP_INTERVAL_MS       20    // Ramp calculation interval in ms (50 Hz)
+#define RAMP_ACCEL_PWM         8.0f  // PWM increase per interval (0 -> 255 in ~640ms)
+#define RAMP_DECEL_HOME_PWM    1.5f  // Slow gentle rampdown for approaching home position
+#define RAMP_DECEL_FAST_PWM    10.0f // Fast rampdown for emergency stop / normal stop
+#define RAMP_DECEL_PWM         RAMP_DECEL_HOME_PWM // Backward compatibility
 
 // Ramp State Variables
 bool          motorRunning      = false;
 uint8_t       motorDir          = 0;     // 0 = Forward, 1 = Reverse
 uint8_t       motorTargetSpeed  = 0;     // Target PWM (0 - 255)
 float         motorCurrentSpeed = 0.0f;  // Current ramping PWM (0.0 - 255.0)
+float         motorDecelRate    = RAMP_DECEL_FAST_PWM; // Active deceleration rate
 unsigned long lastRampTime      = 0;
 
 // Carrier count & Long Press settings
@@ -136,8 +139,8 @@ bool is_carrier_moving();
 // Motor 4 Ramp Control
 void motor_ramp_update();
 void setMotorDrive(uint8_t dir, uint8_t speed);
-void setMotorSpeed(uint8_t speed);
-void stopMotorRamp();
+void setMotorSpeed(uint8_t speed, float decelRate = RAMP_DECEL_FAST_PWM);
+void stopMotorRamp(float decelRate = RAMP_DECEL_FAST_PWM);
 void stopMotorImmediate();
 
 void setup() {
@@ -185,9 +188,11 @@ void setup() {
   Serial.print(carrierEdgeFilterMs);
   Serial.println(" ms");
   Serial.print("Ramp: Accel +");
-  Serial.print((int)(RAMP_ACCEL_PWM * 100));
-  Serial.print(" PWM/s, Decel -");
-  Serial.print((int)(RAMP_DECEL_PWM * 100));
+  Serial.print((int)(RAMP_ACCEL_PWM * (1000 / RAMP_INTERVAL_MS)));
+  Serial.print(" PWM/s | Decel Home -");
+  Serial.print((int)(RAMP_DECEL_HOME_PWM * (1000 / RAMP_INTERVAL_MS)));
+  Serial.print(" PWM/s | Decel Fast -");
+  Serial.print((int)(RAMP_DECEL_FAST_PWM * (1000 / RAMP_INTERVAL_MS)));
   Serial.println(" PWM/s");
 }
 
@@ -217,7 +222,9 @@ bool checkButton(uint8_t pin, bool &lastState, unsigned long &lastTime) {
 void button_update() {
   // 1. Button 44: Motor 4 REVERSE at 25/50/75/100 speed (cycle on press)
   if (checkButton(BTN_STEP_DIR_FALSE, lastBtn44, debounce44)) {
-    cancel_move_carrier(); // Cancel any carrier movement
+    if (carrierMoveActive) {
+      cancel_move_carrier();
+    }
     if (m4State == Motor4State::REVERSE) {
       m4RevSpeedIdx = (m4RevSpeedIdx + 1) % 4;
     } else {
@@ -226,7 +233,7 @@ void button_update() {
     }
     setMotorDrive(1, SPEED_LEVELS[m4RevSpeedIdx]);
 
-    Serial.print("Button (44): Motor 4 REVERSE Target Speed: ");
+    Serial.print("Button (44): Motor 4 REVERSE Speed: ");
     Serial.print(SPEED_PERCENT[m4RevSpeedIdx]);
     Serial.print("% (PWM: ");
     Serial.print(SPEED_LEVELS[m4RevSpeedIdx]);
@@ -256,7 +263,7 @@ void button_update() {
     if (millis() - btnHomePressTime >= LONG_PRESS_MS) {
       btnHomeLongPressTriggered = true;
       // Long press detected: HOME (16 carriers)
-      home_function();
+      start_move_carrier(TOTAL_CARRIERS);
     }
   }
 
@@ -265,6 +272,8 @@ void button_update() {
     if (isConveyorMoving()) {
       Serial.println("Button (46): Conveyor is MOVING -> STOPPING (Cancelled)");
       cancel_move_carrier();
+      stopMotorRamp();
+      m4State = Motor4State::STOPPED;
       m4FwdSpeedIdx = 0;
       m4RevSpeedIdx = 0;
     } else {
@@ -275,20 +284,31 @@ void button_update() {
 
   // 4. Button 47: Motor 4 FORWARD at 25/50/75/100 speed (cycle on press)
   if (checkButton(BTN_STEP_DIR_TRUE, lastBtn47, debounce47)) {
-    cancel_move_carrier(); // Cancel any carrier movement
-    if (m4State == Motor4State::FORWARD) {
+    if (carrierMoveActive) {
+      // If moving carriers, cycle speed on the fly!
       m4FwdSpeedIdx = (m4FwdSpeedIdx + 1) % 4;
-    } else {
-      m4State = Motor4State::FORWARD;
-      m4FwdSpeedIdx = 0;
-    }
-    setMotorDrive(0, SPEED_LEVELS[m4FwdSpeedIdx]);
+      setMotorSpeed(SPEED_LEVELS[m4FwdSpeedIdx]);
 
-    Serial.print("Button (47): Motor 4 FORWARD Target Speed: ");
-    Serial.print(SPEED_PERCENT[m4FwdSpeedIdx]);
-    Serial.print("% (PWM: ");
-    Serial.print(SPEED_LEVELS[m4FwdSpeedIdx]);
-    Serial.println(")");
+      Serial.print("Button (47): Carrier Move Speed: ");
+      Serial.print(SPEED_PERCENT[m4FwdSpeedIdx]);
+      Serial.print("% (PWM: ");
+      Serial.print(SPEED_LEVELS[m4FwdSpeedIdx]);
+      Serial.println(")");
+    } else {
+      if (m4State == Motor4State::FORWARD) {
+        m4FwdSpeedIdx = (m4FwdSpeedIdx + 1) % 4;
+      } else {
+        m4State = Motor4State::FORWARD;
+        m4FwdSpeedIdx = 0;
+      }
+      setMotorDrive(0, SPEED_LEVELS[m4FwdSpeedIdx]);
+
+      Serial.print("Button (47): Motor 4 FORWARD Speed: ");
+      Serial.print(SPEED_PERCENT[m4FwdSpeedIdx]);
+      Serial.print("% (PWM: ");
+      Serial.print(SPEED_LEVELS[m4FwdSpeedIdx]);
+      Serial.println(")");
+    }
   }
 }
 
@@ -325,16 +345,14 @@ void start_move_carrier(uint8_t n) {
   Serial.println(", Ramping up...");
 }
 
-// Cancel / stop carrier movement with ramped deceleration
+// Cancel carrier movement
 void cancel_move_carrier() {
   if (carrierMoveActive) {
     Serial.println(">>> Carrier move CANCELLED.");
+    carrierMoveActive = false;
+    carrierMoveComplete = false;
+    carrierCurrentCount = 0;
   }
-  carrierMoveActive = false;
-  carrierMoveComplete = false;
-  carrierCurrentCount = 0;
-  stopMotorRamp();
-  m4State = Motor4State::STOPPED;
 }
 
 bool is_carrier_moving() {
@@ -345,9 +363,6 @@ bool is_carrier_moving() {
 // Call it with n; returns true when n carriers have completed, false while running.
 bool move_n_carrier(uint8_t n) {
   if (!carrierMoveActive) {
-    if (carrierMoveComplete && carrierTargetCount == n) {
-      return true; // Already finished this move
-    }
     start_move_carrier(n);
     return false;
   }
@@ -357,7 +372,11 @@ bool move_n_carrier(uint8_t n) {
 
 // For home is 16 CARRIER
 bool home_function() {
-  return move_n_carrier(TOTAL_CARRIERS); // 16 carriers
+  if (!carrierMoveActive) {
+    start_move_carrier(TOTAL_CARRIERS);
+    return false;
+  }
+  return carrierMoveComplete;
 }
 
 // Motion loop update: tracks sensor edges, applies blanking, and handles deceleration
@@ -397,11 +416,11 @@ void carrier_motion_update() {
         Serial.println(">>> Conveyor STOPPED at target position.");
         Serial.println("==================================================");
       } else if (carrierTargetCount > 1 && carrierCurrentCount == carrierTargetCount - 1) {
-        // Ramp down on approach to last carrier to eliminate inertia
-        setMotorSpeed(HOMING_SPEED_PWM);
+        // Slow ramp down on approach to last carrier to eliminate inertia
+        setMotorSpeed(HOMING_SPEED_PWM, RAMP_DECEL_HOME_PWM);
         Serial.print(">>> Approaching last carrier (");
         Serial.print(carrierTargetCount);
-        Serial.print("): Ramping down to HOMING_SPEED_PWM (PWM: ");
+        Serial.print("): Slow ramping down to HOMING_SPEED_PWM (PWM: ");
         Serial.print(HOMING_SPEED_PWM);
         Serial.println(") to eliminate inertia...");
       }
@@ -425,23 +444,26 @@ void setMotorDrive(uint8_t dir, uint8_t speed) {
   }
   motorDir = dir;
   motorTargetSpeed = speed;
+  motorDecelRate = RAMP_DECEL_FAST_PWM;
   motorRunning = true;
   motor4.setDir(dir);
   motor4.setSpeed((uint8_t)motorCurrentSpeed);
   motor4.move();
 }
 
-void setMotorSpeed(uint8_t speed) {
+void setMotorSpeed(uint8_t speed, float decelRate) {
   motorTargetSpeed = speed;
+  motorDecelRate = decelRate;
   if (!motorRunning) {
     motorRunning = true;
     motor4.move();
   }
 }
 
-void stopMotorRamp() {
+void stopMotorRamp(float decelRate) {
   motorRunning = false;
   motorTargetSpeed = 0;
+  motorDecelRate = decelRate;
 }
 
 void stopMotorImmediate() {
@@ -467,7 +489,7 @@ void motor_ramp_update() {
     }
     motor4.setSpeed((uint8_t)motorCurrentSpeed);
   } else if (motorCurrentSpeed > targetPWM) {
-    motorCurrentSpeed -= RAMP_DECEL_PWM;
+    motorCurrentSpeed -= motorDecelRate;
     if (motorCurrentSpeed < targetPWM) {
       motorCurrentSpeed = targetPWM;
     }
@@ -515,20 +537,24 @@ void serial_update() {
       toggle_motor1();
     } else if (c == '+' || c == '=') {
       m4FwdSpeedIdx = (m4FwdSpeedIdx + 1) % 4;
-      if (m4State == Motor4State::FORWARD && !carrierMoveActive) {
+      if (carrierMoveActive || m4State == Motor4State::FORWARD) {
         setMotorSpeed(SPEED_LEVELS[m4FwdSpeedIdx]);
       }
-      Serial.print("Forward Speed set to: ");
+      Serial.print("Forward/Move Speed set to: ");
       Serial.print(SPEED_PERCENT[m4FwdSpeedIdx]);
-      Serial.println("%");
+      Serial.print("% (PWM: ");
+      Serial.print(SPEED_LEVELS[m4FwdSpeedIdx]);
+      Serial.println(")");
     } else if (c == '-' || c == '_') {
       m4FwdSpeedIdx = (m4FwdSpeedIdx + 3) % 4;
-      if (m4State == Motor4State::FORWARD && !carrierMoveActive) {
+      if (carrierMoveActive || m4State == Motor4State::FORWARD) {
         setMotorSpeed(SPEED_LEVELS[m4FwdSpeedIdx]);
       }
-      Serial.print("Forward Speed set to: ");
+      Serial.print("Forward/Move Speed set to: ");
       Serial.print(SPEED_PERCENT[m4FwdSpeedIdx]);
-      Serial.println("%");
+      Serial.print("% (PWM: ");
+      Serial.print(SPEED_LEVELS[m4FwdSpeedIdx]);
+      Serial.println(")");
     } else if (c == ']' || c == '}') {
       carrierEdgeFilterMs += 50;
       Serial.print("Edge Filter Window set to: ");
@@ -540,18 +566,42 @@ void serial_update() {
       Serial.print(carrierEdgeFilterMs);
       Serial.println(" ms");
     } else if (c == 'F' || c == 'f') {
-      cancel_move_carrier();
-      m4State = Motor4State::FORWARD;
-      setMotorDrive(0, SPEED_LEVELS[m4FwdSpeedIdx]);
-      Serial.println("Serial: Conveyor FORWARD (Ramping Up)");
+      if (carrierMoveActive) cancel_move_carrier();
+      if (m4State == Motor4State::FORWARD) {
+        m4FwdSpeedIdx = (m4FwdSpeedIdx + 1) % 4;
+        setMotorSpeed(SPEED_LEVELS[m4FwdSpeedIdx]);
+      } else {
+        m4State = Motor4State::FORWARD;
+        m4FwdSpeedIdx = 0;
+        setMotorDrive(0, SPEED_LEVELS[m4FwdSpeedIdx]);
+      }
+      Serial.print("Serial: Conveyor FORWARD Speed: ");
+      Serial.print(SPEED_PERCENT[m4FwdSpeedIdx]);
+      Serial.print("% (PWM: ");
+      Serial.print(SPEED_LEVELS[m4FwdSpeedIdx]);
+      Serial.println(")");
     } else if (c == 'B' || c == 'b') {
-      cancel_move_carrier();
-      m4State = Motor4State::REVERSE;
-      setMotorDrive(1, SPEED_LEVELS[m4RevSpeedIdx]);
-      Serial.println("Serial: Conveyor REVERSE (Ramping Up)");
+      if (carrierMoveActive) cancel_move_carrier();
+      if (m4State == Motor4State::REVERSE) {
+        m4RevSpeedIdx = (m4RevSpeedIdx + 1) % 4;
+        setMotorSpeed(SPEED_LEVELS[m4RevSpeedIdx]);
+      } else {
+        m4State = Motor4State::REVERSE;
+        m4RevSpeedIdx = 0;
+        setMotorDrive(1, SPEED_LEVELS[m4RevSpeedIdx]);
+      }
+      Serial.print("Serial: Conveyor REVERSE Speed: ");
+      Serial.print(SPEED_PERCENT[m4RevSpeedIdx]);
+      Serial.print("% (PWM: ");
+      Serial.print(SPEED_LEVELS[m4RevSpeedIdx]);
+      Serial.println(")");
     } else if (c == 'S' || c == 's') {
       Serial.println("Serial: Conveyor STOPPING (Cancelled)");
       cancel_move_carrier();
+      stopMotorRamp();
+      m4State = Motor4State::STOPPED;
+      m4FwdSpeedIdx = 0;
+      m4RevSpeedIdx = 0;
     } else if (c == 'R' || c == 'r') {
       print_sensor_status();
     }

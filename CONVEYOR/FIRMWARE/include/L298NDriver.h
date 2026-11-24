@@ -24,6 +24,9 @@ class L298NDriver {
     // Action commands
     void move();
     void stop();
+    void brake(bool highSide = false); // Active dynamic brake: EN=HIGH, both IN1/IN2 LOW (false) or HIGH (true)
+    void brakeLow()  { brake(false); }
+    void brakeHigh() { brake(true);  }
 };
 
 #endif
