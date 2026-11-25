@@ -138,11 +138,13 @@ class UnitTestTab(ttk.Frame):
         self.flash_stop_event = threading.Event()
         self.led_stop_event = threading.Event()
         self.dispense_stop_event = threading.Event()
+        self.soft_id_stop_event = threading.Event()
         self.any_stop_event = threading.Event()
 
         self._dispense_active = False
         self._led_active = False
         self._flash_active = False
+        self._soft_id_active = False
 
         self._build_ui()
         self._refresh_usb_ports()
@@ -385,7 +387,11 @@ class UnitTestTab(ttk.Frame):
         ).pack(side=tk.LEFT, padx=(4, 1))
 
     def _build_step23_dispense_card(self, parent: ttk.Frame):
-        card = ttk.LabelFrame(parent, text=" Step 2.3: Dispenser Check for 5 Pills (Hand Check PASS / FAIL) ", padding=6)
+        card = ttk.LabelFrame(
+            parent,
+            text=" Step 2.3: Dispenser Check for 5 Pills (Auto-Pass on DONE | 1s Status Poll) ",
+            padding=6,
+        )
         card.pack(fill=tk.X, pady=3)
         hdr = self._make_step_header(card, "dispense")
 
@@ -393,6 +399,11 @@ class UnitTestTab(ttk.Frame):
             hdr, text="💊 Dispense 5 Pills", style="Accent.TButton", command=self.run_step_dispense
         )
         self.btn_dispense_run.pack(side=tk.LEFT, padx=(0, 4))
+
+        self.btn_dispense_poll = ttk.Button(
+            hdr, text="🔍 Poll Status (1s)", command=self.run_step_dispense_poll_only
+        )
+        self.btn_dispense_poll.pack(side=tk.LEFT, padx=(0, 4))
 
         self.btn_dispense_stop = ttk.Button(
             hdr, text="⏹ Stop Motor (RESET_D)", style="Warning.TButton", command=self.stop_dispense_motor
@@ -412,21 +423,28 @@ class UnitTestTab(ttk.Frame):
         ).pack(side=tk.LEFT, padx=(0, 8))
 
         self.lbl_dispense_detail = ttk.Label(
-            hdr, text="Trigger 5-pill dispense, verify motor & pill count by hand.", font=("Segoe UI", 9)
+            hdr, text="Trigger dispense & spam poll status every 1s (Auto-Pass on DONE).", font=("Segoe UI", 9)
         )
         self.lbl_dispense_detail.pack(side=tk.LEFT, fill=tk.X, expand=True)
 
     def _build_step24_soft_id_card(self, parent: ttk.Frame):
         card = ttk.LabelFrame(
-            parent, text=" Step 2.4: Soft ID Check (Pin ID == Hardware ID — Hand Mark PASS / FAIL) ", padding=6
+            parent,
+            text=" Step 2.4: Soft/Pin ID Check (Auto-Pass on Match | 1s Pin Poll) ",
+            padding=6,
         )
         card.pack(fill=tk.X, pady=3)
         hdr = self._make_step_header(card, "soft_id")
 
         self.btn_read_id = ttk.Button(
-            hdr, text="🔍 Read Pin ID", style="Accent.TButton", command=self.run_step_soft_id
+            hdr, text="🔍 Spam Read Pin ID (1s)", style="Accent.TButton", command=self.run_step_soft_id
         )
-        self.btn_read_id.pack(side=tk.LEFT, padx=(0, 6))
+        self.btn_read_id.pack(side=tk.LEFT, padx=(0, 4))
+
+        self.btn_stop_soft_id = ttk.Button(
+            hdr, text="⏹ Stop", state=tk.DISABLED, command=self.stop_soft_id
+        )
+        self.btn_stop_soft_id.pack(side=tk.LEFT, padx=(0, 6))
 
         ttk.Button(
             hdr, text="✔ Mark PASS", style="Success.TButton", command=lambda: self.mark_step_hand("soft_id", "PASS")
@@ -436,7 +454,7 @@ class UnitTestTab(ttk.Frame):
         ).pack(side=tk.LEFT, padx=(0, 8))
 
         self.lbl_soft_id_detail = ttk.Label(
-            hdr, text="Reads board ID from mux pins (RESET_D + GET_BOARD_ID + CHECK_ID).", font=("Segoe UI", 9)
+            hdr, text="Spam reading pin ID every 1s (Auto-Pass when Pin ID == Hardware ID).", font=("Segoe UI", 9)
         )
         self.lbl_soft_id_detail.pack(side=tk.LEFT, fill=tk.X, expand=True)
 
@@ -652,12 +670,26 @@ class UnitTestTab(ttk.Frame):
                 detail = f"Flashed ID={test_id} (was {res.previous_id}) in {res.elapsed_s:.1f}s{mac_txt}"
                 self.ui_queue.put(("flash_done", True, detail, res.mac_address))
 
-                # Wait briefly for ESP32-C3 boot + ledSelfTest (~800ms) then optionally auto-ping
+                # Wait for ESP32-C3 boot (bootloader + ledSelfTest 700ms + mux read + mismatch delay 2.0s) and auto-ping
                 if self.chk_auto_ping.get() and self.bus.is_connected() and not self.flash_stop_event.is_set():
-                    self.ui_queue.put(("ut_log", datetime.now().strftime("%H:%M:%S.%f")[:-3], "INFO", "Waiting 1.5s for board boot before Ping..."))
-                    time.sleep(1.5)
-                    if not self.flash_stop_event.is_set():
-                        self.ui_queue.put(("trigger_ping", None))
+                    self.ui_queue.put(("ut_log", datetime.now().strftime("%H:%M:%S.%f")[:-3], "INFO", "Waiting for board boot & auto-pinging ID 99 (up to 7.5s)..."))
+                    boot_t0 = time.time()
+                    boot_ok = False
+                    time.sleep(1.2)  # brief settle while bootloader / ROM initializes
+                    while (time.time() - boot_t0) < 7.5 and not self.flash_stop_event.is_set():
+                        with self.bus_lock:
+                            res = self.bus.ping_board(board_id=test_id, retries=1, timeout=0.6)
+                        if res.success:
+                            boot_ok = True
+                            detail = f"{res.raw_response} ({res.response_time_ms:.1f}ms, ver={res.version})"
+                            self.ui_queue.put(("step_result", "ping", "PASS", detail))
+                            self._log(f"Step 2.1 PASS (Auto-Ping): {detail}", "PASS")
+                            break
+                        time.sleep(0.3)
+
+                    if not boot_ok and not self.flash_stop_event.is_set():
+                        self.ui_queue.put(("step_result", "ping", "FAIL", f"No response from ID {test_id} within 7.5s after flash. Click 'Run Ping' to retry."))
+                        self._log(f"Step 2.1 FAIL: Board ID {test_id} did not respond within 7.5s after flash", "FAIL")
             else:
                 self.ui_queue.put(("flash_done", False, f"Flash failed: {res.error_msg}", res.mac_address))
 
@@ -680,9 +712,9 @@ class UnitTestTab(ttk.Frame):
             with self.bus_lock:
                 res = self.bus.ping_board(
                     board_id=test_id,
-                    retries=5,
-                    timeout=0.6,
-                    retry_delay=0.15,
+                    retries=6,
+                    timeout=0.8,
+                    retry_delay=0.2,
                     stop_event=self.any_stop_event,
                 )
             if res.success:
@@ -768,9 +800,17 @@ class UnitTestTab(ttk.Frame):
 
         threading.Thread(target=_worker, daemon=True).start()
 
-    # ── Step 2.3: Dispenser 5-Pill Check (Hand Check) ────────────────────────
+    # ── Step 2.3: Dispenser 5-Pill Check (Auto-Pass on DONE | 1s Poll) ────────
 
     def run_step_dispense(self):
+        """Trigger dispense and spam poll STATUS_D<id> every 1s until DONE -> Auto-Pass."""
+        self._start_dispense_worker(trigger=True)
+
+    def run_step_dispense_poll_only(self):
+        """Spam poll STATUS_D<id> every 1s without triggering a new dispense -> Auto-Pass on DONE."""
+        self._start_dispense_worker(trigger=False)
+
+    def _start_dispense_worker(self, trigger: bool = True):
         if not self._ensure_rs485_connected():
             return
         if self._dispense_active:
@@ -785,23 +825,30 @@ class UnitTestTab(ttk.Frame):
         self.dispense_stop_event.clear()
         self.any_stop_event.clear()
         self.btn_dispense_run.configure(state=tk.DISABLED)
-        self._set_step_state("dispense", "RUNNING", f"Triggering DISPENSE_{test_id}_{qty}...")
-        self._set_status(f"Unit Test Step 2.3: Dispensing {qty} pills on ID {test_id}...")
+        if hasattr(self, "btn_dispense_poll"):
+            self.btn_dispense_poll.configure(state=tk.DISABLED)
+
+        action_msg = f"Triggering DISPENSE_{test_id}_{qty}..." if trigger else f"Spam polling STATUS_D{test_id} every 1s..."
+        self._set_step_state("dispense", "RUNNING", action_msg)
+        self._set_status(f"Unit Test Step 2.3: {action_msg}")
 
         def _worker():
             t0 = time.perf_counter()
             try:
-                with self.bus_lock:
-                    ok, resp = self.bus.trigger_dispense(test_id, quantity=qty)
+                if trigger:
+                    with self.bus_lock:
+                        ok, resp = self.bus.trigger_dispense(test_id, quantity=qty)
 
-                if not ok:
-                    self._log(f"DISPENSE_{test_id}_{qty} failed: {resp}", "FAIL")
-                    self.ui_queue.put(("step_detail", "dispense", f"Trigger failed ({resp}). Hand-mark FAIL or Retry."))
-                    return
+                    if not ok:
+                        self._log(f"DISPENSE_{test_id}_{qty} failed: {resp}", "FAIL")
+                        self.ui_queue.put(("step_detail", "dispense", f"Trigger failed ({resp}). Hand-mark FAIL or Retry."))
+                        return
 
-                self._log(f"Dispense triggered: {resp}. Polling STATUS_D{test_id}...", "INFO")
-                self.ui_queue.put(("step_detail", "dispense", f"{resp} — Motor running, check {qty} pills by hand..."))
-                time.sleep(0.15)
+                    self._log(f"Dispense triggered: {resp}. Spam polling STATUS_D{test_id} every 1s...", "INFO")
+                    self.ui_queue.put(("step_detail", "dispense", f"{resp} — Motor running, checking status every 1s..."))
+                    time.sleep(0.2)
+                else:
+                    self._log(f"Spam polling STATUS_D{test_id} every 1s (Auto-Pass on DONE)...", "INFO")
 
                 while not self.dispense_stop_event.is_set() and not self.any_stop_event.is_set():
                     with self.bus_lock:
@@ -809,23 +856,24 @@ class UnitTestTab(ttk.Frame):
                     elapsed = time.perf_counter() - t0
 
                     if state_type == "DONE":
-                        msg = f"{raw_resp} in {elapsed:.1f}s — Verify {qty} pills & hand-mark PASS or FAIL."
-                        self._log(f"Dispenser reports {raw_resp} ({elapsed:.1f}s)", "PASS")
-                        self.ui_queue.put(("step_detail", "dispense", msg))
+                        msg = f"✔ Auto-Passed: {raw_resp} in {elapsed:.1f}s (Target {qty} pills)."
+                        self._log(f"Step 2.3 AUTO-PASSED: {raw_resp} ({elapsed:.1f}s)", "PASS")
+                        self.ui_queue.put(("step_result", "dispense", "PASS", msg))
                         break
                     elif state_type == "ERROR":
                         with self.bus_lock:
                             self.bus.reset_dispenser(test_id)
-                        msg = f"Board reported {raw_resp} ({elapsed:.1f}s) — Hand-mark FAIL or Retry."
+                        msg = f"Board reported {raw_resp} ({elapsed:.1f}s) — FAIL."
                         self._log(msg, "FAIL")
-                        self.ui_queue.put(("step_detail", "dispense", msg))
+                        self.ui_queue.put(("step_result", "dispense", "FAIL", msg))
                         break
                     elif state_type == "BUSY":
-                        self.ui_queue.put(("step_detail", "dispense", f"{raw_resp} ({elapsed:.1f}s) — Checking {qty} pills..."))
+                        self.ui_queue.put(("step_detail", "dispense", f"⏳ {raw_resp} ({elapsed:.1f}s) — Polling status every 1s..."))
                     else:
-                        self.ui_queue.put(("step_detail", "dispense", f"Polling... ({raw_resp}, {elapsed:.1f}s)"))
+                        self.ui_queue.put(("step_detail", "dispense", f"⏳ Status: {raw_resp} ({elapsed:.1f}s) — Polling every 1s..."))
 
-                    for _ in range(7):
+                    # Wait 1.0 second between status checks
+                    for _ in range(10):
                         if self.dispense_stop_event.is_set() or self.any_stop_event.is_set():
                             break
                         time.sleep(0.1)
@@ -848,39 +896,71 @@ class UnitTestTab(ttk.Frame):
 
         threading.Thread(target=_worker, daemon=True).start()
 
-    # ── Step 2.4: Soft / Pin ID Check (Hand Mark) ────────────────────────────
+    # ── Step 2.4: Soft / Pin ID Check (Auto-Pass on Match | 1s Poll) ─────────
+
+    def stop_soft_id(self):
+        self.soft_id_stop_event.set()
+        self._log("Stopping Soft/Pin ID polling...", "WARN")
 
     def run_step_soft_id(self):
+        """Spam read Pin ID every 1s until it matches Hardware ID -> Auto-Pass."""
         if not self._ensure_rs485_connected():
             return
+        if self._soft_id_active:
+            return
         test_id = self._get_test_id()
-        self._set_step_state("soft_id", "RUNNING", f"Reading pin Board ID on unit {test_id}...")
-        self._set_status(f"Unit Test Step 2.4: Checking Pin ID vs Hardware ID ({test_id})...")
+        self._soft_id_active = True
+        self.soft_id_stop_event.clear()
+        self.any_stop_event.clear()
+        self.btn_read_id.configure(state=tk.DISABLED)
+        if hasattr(self, "btn_stop_soft_id"):
+            self.btn_stop_soft_id.configure(state=tk.NORMAL)
+
+        self._set_step_state("soft_id", "RUNNING", f"Spam reading Pin ID on unit {test_id} every 1s...")
+        self._set_status(f"Unit Test Step 2.4: Spam reading Pin ID (Target {test_id}) every 1s...")
 
         def _worker():
-            with self.bus_lock:
-                # RESET_D forces immediate readBoardIdFromHardware() so boardID is fresh
-                _, reset_resp = self.bus.reset_dispenser(test_id)
-                time.sleep(0.08)
-                ok_bid, bid_resp = self.bus.get_board_id(test_id)
-                time.sleep(0.05)
-                ok_chk, chk_resp = self.bus.check_id(test_id)
+            attempt = 0
+            try:
+                while not self.soft_id_stop_event.is_set() and not self.any_stop_event.is_set():
+                    attempt += 1
+                    with self.bus_lock:
+                        reset_resp = ""
+                        # On attempt 1 or every 5th retry, send RESET_D so firmware forces hardware mux refresh
+                        if attempt == 1 or attempt % 5 == 0:
+                            _, reset_resp = self.bus.reset_dispenser(test_id)
+                            time.sleep(0.08)
 
-            pin_id, matched = parse_board_id_from_responses(reset_resp, bid_resp, chk_resp)
-            if pin_id is None:
-                detail = f"Failed to read pin ID (GET_BOARD_ID={bid_resp}, CHECK_ID={chk_resp}). Hand-mark FAIL or Retry."
-                self._log(detail, "FAIL")
-                self.ui_queue.put(("step_detail", "soft_id", detail))
-                return
+                        ok_bid, bid_resp = self.bus.get_board_id(test_id)
+                        time.sleep(0.05)
+                        ok_chk, chk_resp = self.bus.check_id(test_id)
 
-            is_equal = (pin_id == test_id) if matched is None else (matched and pin_id == test_id)
-            if is_equal:
-                detail = f"✔ MATCH: Pin ID={pin_id} == Hardware ID={test_id} ({chk_resp.splitlines()[0]}) — Hand-mark PASS/FAIL."
-                self._log(f"Soft/Pin ID check: Pin ID {pin_id} == Hardware ID {test_id}", "PASS")
-            else:
-                detail = f"✘ MISMATCH: Pin ID={pin_id} != Hardware ID={test_id} — Hand-mark FAIL/PASS."
-                self._log(f"Soft/Pin ID mismatch: Pin ID {pin_id} != Hardware ID {test_id}", "FAIL")
-            self.ui_queue.put(("step_detail", "soft_id", detail))
+                    pin_id, matched = parse_board_id_from_responses(reset_resp, bid_resp, chk_resp)
+
+                    if pin_id is not None:
+                        is_equal = (pin_id == test_id) if matched is None else (matched and pin_id == test_id)
+                        if is_equal:
+                            chk_line = chk_resp.splitlines()[0] if chk_resp else "MATCH"
+                            detail = f"✔ Auto-Passed: Pin ID={pin_id} == Hardware ID={test_id} ({chk_line})"
+                            self._log(f"Step 2.4 AUTO-PASSED: Pin ID {pin_id} == Hardware ID {test_id}", "PASS")
+                            self.ui_queue.put(("step_result", "soft_id", "PASS", detail))
+                            break
+                        else:
+                            detail = f"⏳ Pin ID={pin_id} != Hardware ID={test_id} (Attempt #{attempt}, polling every 1s...)"
+                            if attempt % 3 == 1:
+                                self._log(f"Soft/Pin ID: Pin ID {pin_id} != Hardware ID {test_id} (retrying in 1s...)", "WARN")
+                            self.ui_queue.put(("step_detail", "soft_id", detail))
+                    else:
+                        detail = f"⏳ Reading Pin ID: No reply / invalid (Attempt #{attempt}, polling every 1s...)"
+                        self.ui_queue.put(("step_detail", "soft_id", detail))
+
+                    # Wait 1.0 second between poll attempts
+                    for _ in range(10):
+                        if self.soft_id_stop_event.is_set() or self.any_stop_event.is_set():
+                            break
+                        time.sleep(0.1)
+            finally:
+                self.ui_queue.put(("soft_id_finished", None))
 
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -905,6 +985,8 @@ class UnitTestTab(ttk.Frame):
                     target=lambda: self._safe_stop_motor(test_id),
                     daemon=True,
                 ).start()
+        elif step_key == "soft_id":
+            self.soft_id_stop_event.set()
 
         label = STEP_LABELS[step_key]
         msg = f"Operator marked {label} as {verdict}."
@@ -977,8 +1059,8 @@ class UnitTestTab(ttk.Frame):
             "flash": "Ready to flash firmware patched to ID 99.",
             "ping": "Waiting to ping ID 99...",
             "led": "Cycle all colors & visually verify LED.",
-            "dispense": "Trigger 5-pill dispense, verify motor & pill count by hand.",
-            "soft_id": "Reads board ID from mux pins (RESET_D + GET_BOARD_ID + CHECK_ID).",
+            "dispense": "Trigger dispense & spam poll status every 1s (Auto-Pass on DONE).",
+            "soft_id": "Spam reading pin ID every 1s (Auto-Pass when Pin ID == Hardware ID).",
         }
         for key in REQUIRED_STEPS:
             self._set_step_state(key, "PENDING", defaults[key])
@@ -986,11 +1068,12 @@ class UnitTestTab(ttk.Frame):
         self._set_status("Unit Test reset for next board.")
 
     def abort(self):
-        """Stop any running flash, LED cycle, or dispense polling."""
+        """Stop any running flash, LED cycle, dispense polling, or pin ID polling."""
         self.any_stop_event.set()
         self.flash_stop_event.set()
         self.led_stop_event.set()
         self.dispense_stop_event.set()
+        self.soft_id_stop_event.set()
 
     # ── History Table Helpers ────────────────────────────────────────────────
 
@@ -1081,5 +1164,13 @@ class UnitTestTab(ttk.Frame):
             elif msg_type == "dispense_finished":
                 self._dispense_active = False
                 self.btn_dispense_run.configure(state=tk.NORMAL)
+                if hasattr(self, "btn_dispense_poll"):
+                    self.btn_dispense_poll.configure(state=tk.NORMAL)
+
+            elif msg_type == "soft_id_finished":
+                self._soft_id_active = False
+                self.btn_read_id.configure(state=tk.NORMAL)
+                if hasattr(self, "btn_stop_soft_id"):
+                    self.btn_stop_soft_id.configure(state=tk.DISABLED)
 
         self.after(50, self._process_ui_queue)

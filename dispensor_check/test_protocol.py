@@ -282,6 +282,14 @@ class TestDispenserProtocol(unittest.TestCase):
         self.assertTrue(ok_bid)
         self.assertEqual(resp_bid, "BOARD_ID_99_99")
 
+    def test_unit_test_tab_methods(self):
+        from unit_test_tab import UnitTestTab
+        self.assertTrue(callable(getattr(UnitTestTab, "run_step_dispense", None)))
+        self.assertTrue(callable(getattr(UnitTestTab, "run_step_dispense_poll_only", None)))
+        self.assertTrue(callable(getattr(UnitTestTab, "stop_dispense_motor", None)))
+        self.assertTrue(callable(getattr(UnitTestTab, "run_step_soft_id", None)))
+        self.assertTrue(callable(getattr(UnitTestTab, "stop_soft_id", None)))
+
 
 if __name__ == "__main__":
     unittest.main()

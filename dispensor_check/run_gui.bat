@@ -207,6 +207,17 @@ for /f "delims=" %%I in ('call "%CONDA_CMD%" run -n %ENV_NAME% python -c "import
 
 :launch_gui
 if defined ENV_PYTHON if exist "%ENV_PYTHON%" (
+    echo [INFO] Verifying Python packages from requirements.txt...
+    "%ENV_PYTHON%" -c "import importlib.metadata as m, re, sys; reqs = [l.split('#',1)[0].strip() for l in open(sys.argv[1], encoding='utf-8') if l.split('#',1)[0].strip()]; [m.version(re.split(r'[<>=!~;\[]', r, maxsplit=1)[0].strip()) for r in reqs]; bad = [r for r in reqs if (g := re.search(r'>=\s*([0-9]+(?:\.[0-9]+)*)', r)) and tuple(int(x) for x in re.findall(r'\d+', m.version(re.split(r'[<>=!~;\[]', r, maxsplit=1)[0].strip()))[:len(g.group(1).split('.'))]) < tuple(int(x) for x in g.group(1).split('.'))]; sys.exit(1 if bad else 0)" "%~dp0requirements.txt" >nul 2>nul
+    if errorlevel 1 (
+        echo [INFO] Missing or outdated packages detected. Installing from requirements.txt...
+        "%ENV_PYTHON%" -m pip install -r "%~dp0requirements.txt"
+        if errorlevel 1 (
+            echo [ERROR] Failed to install packages from requirements.txt.
+            pause
+            exit /b 1
+        )
+    )
     echo [INFO] Starting GUI using:
     echo        "%ENV_PYTHON%"
     echo [INFO] Live terminal logging active:
@@ -221,6 +232,17 @@ if defined ENV_PYTHON if exist "%ENV_PYTHON%" (
     exit /b %errorlevel%
 )
 
+echo [INFO] Verifying Python packages from requirements.txt via conda run...
+call "%CONDA_CMD%" run -n %ENV_NAME% python -c "import importlib.metadata as m, re, sys; reqs = [l.split('#',1)[0].strip() for l in open(sys.argv[1], encoding='utf-8') if l.split('#',1)[0].strip()]; [m.version(re.split(r'[<>=!~;\[]', r, maxsplit=1)[0].strip()) for r in reqs]; bad = [r for r in reqs if (g := re.search(r'>=\s*([0-9]+(?:\.[0-9]+)*)', r)) and tuple(int(x) for x in re.findall(r'\d+', m.version(re.split(r'[<>=!~;\[]', r, maxsplit=1)[0].strip()))[:len(g.group(1).split('.'))]) < tuple(int(x) for x in g.group(1).split('.'))]; sys.exit(1 if bad else 0)" "%~dp0requirements.txt" >nul 2>nul
+if errorlevel 1 (
+    echo [INFO] Missing or outdated packages detected. Installing from requirements.txt...
+    call "%CONDA_CMD%" run --no-capture-output -n %ENV_NAME% python -m pip install -r "%~dp0requirements.txt"
+    if errorlevel 1 (
+        echo [ERROR] Failed to install packages from requirements.txt.
+        pause
+        exit /b 1
+    )
+)
 echo [INFO] Starting GUI via conda run...
 echo [INFO] Live terminal logging active:
 echo ---------------------------------------------------------

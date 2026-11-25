@@ -33,7 +33,14 @@ foreach ($path in $candidatePaths) {
 
 $env:PYTHONUNBUFFERED = "1"
 
+$reqCheckScript = "import importlib.metadata as m, re, sys; reqs = [l.split('#',1)[0].strip() for l in open(sys.argv[1], encoding='utf-8') if l.split('#',1)[0].strip()]; [m.version(re.split(r'[<>=!~;\[]', r, maxsplit=1)[0].strip()) for r in reqs]; bad = [r for r in reqs if (g := re.search(r'>=\s*([0-9]+(?:\.[0-9]+)*)', r)) and tuple(int(x) for x in re.findall(r'\d+', m.version(re.split(r'[<>=!~;\[]', r, maxsplit=1)[0].strip()))[:len(g.group(1).split('.'))]) < tuple(int(x) for x in g.group(1).split('.'))]; sys.exit(1 if bad else 0)"
+
 if ($foundPython) {
+    & $foundPython -c $reqCheckScript "$scriptDir\requirements.txt" 2>$null
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "[INFO] Installing missing/outdated packages from requirements.txt..." -ForegroundColor Cyan
+        & $foundPython -m pip install -r "$scriptDir\requirements.txt"
+    }
     Write-Host "[INFO] Launching ESP32 Bus Tester GUI via: $foundPython" -ForegroundColor Green
     Write-Host "[INFO] Terminal output active. Close the GUI window to exit." -ForegroundColor Cyan
     & $foundPython -u "$scriptDir\gui_app.py"
@@ -48,6 +55,12 @@ if ($conda) {
     if ($envList -notmatch $envName) {
         Write-Host "[INFO] Creating Conda environment '$envName' from environment.yml..." -ForegroundColor Cyan
         & conda env create -f "$scriptDir\environment.yml"
+    } else {
+        & conda run -n $envName python -c $reqCheckScript "$scriptDir\requirements.txt" 2>$null
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "[INFO] Installing missing/outdated packages from requirements.txt..." -ForegroundColor Cyan
+            & conda run --no-capture-output -n $envName python -m pip install -r "$scriptDir\requirements.txt"
+        }
     }
     Write-Host "[INFO] Launching via conda run..." -ForegroundColor Green
     Write-Host "[INFO] Terminal output active. Close the GUI window to exit." -ForegroundColor Cyan

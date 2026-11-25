@@ -299,6 +299,13 @@ class RS485BusController:
                 time.sleep(retry_delay)
 
             try:
+                # Flush stale leftover bytes (e.g. bootloader noise or trailing ALERT_MISMATCH from prior command)
+                if self.ser and self.ser.is_open:
+                    try:
+                        self.ser.reset_input_buffer()
+                    except Exception:
+                        pass
+
                 self.send_command(cmd)
 
                 # Simulated mode handling
@@ -473,7 +480,7 @@ class RS485BusController:
             pattern = rf"(?:ACK|[A-Za-z0-9_@]{{1,6}})?_?LED_{board_id}"
         else:
             pattern = rf"(?:\A|[\r\n])ACK_LED_{board_id}"
-        ok, resp, _ = self.query(cmd, expected_pattern=pattern, timeout=0.6, retries=2)
+        ok, resp, _ = self.query(cmd, expected_pattern=pattern, timeout=0.7, retries=3)
         if ok:
             match = re.search(rf"(?:ACK|[A-Za-z0-9_@]{{1,6}})?_?LED_{board_id}(?:_[A-Za-z0-9_]+)?", resp, re.IGNORECASE)
             clean_ack = match.group(0).strip() if match else f"ACK_LED_{board_id}_{color_or_mode.upper()}"
