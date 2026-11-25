@@ -180,6 +180,108 @@ class TestDispenserProtocol(unittest.TestCase):
         self.assertTrue(callable(getattr(DispenserTesterGUI, "clear_dispense_table", None)))
         self.assertTrue(callable(getattr(DispenserTesterGUI, "_on_toggle_bitflip_tolerance", None)))
 
+    def test_firmware_patcher_and_artifacts(self):
+        import os
+        import struct
+        import tempfile
+        from firmware_flasher import (
+            ID_SLOT_TAG,
+            build_esptool_flash_command,
+            flash_board_with_patched_id,
+            get_default_bin_dir,
+            load_flash_artifacts,
+            patch_firmware_id,
+            verify_esp32c3_image,
+        )
+
+        bin_dir = get_default_bin_dir()
+        art = load_flash_artifacts(bin_dir)
+        self.assertEqual(art.chip, "esp32c3")
+        self.assertEqual(art.flash_mode, "dio")
+        self.assertEqual(art.flash_freq, "80m")
+        self.assertEqual(art.flash_size, "4MB")
+        self.assertEqual(art.upload_speed, 921600)
+        self.assertEqual(len(art.segments), 4)
+
+        with open(art.app_bin_path, "rb") as f:
+            orig_bytes = f.read()
+        patched_bytes, prev_id, tag_off = patch_firmware_id(art.app_bin_path, 99)
+        self.assertGreater(tag_off, 0)
+        self.assertEqual(prev_id, 84)
+        self.assertEqual(
+            patched_bytes[tag_off : tag_off + len(ID_SLOT_TAG) + 2],
+            ID_SLOT_TAG + struct.pack("<H", 99),
+        )
+        # Ensure original .bin on disk was not modified
+        with open(art.app_bin_path, "rb") as f:
+            self.assertEqual(f.read(), orig_bytes)
+
+        fd, tmp_bin = tempfile.mkstemp(suffix=".bin")
+        os.close(fd)
+        try:
+            with open(tmp_bin, "wb") as f:
+                f.write(patched_bytes)
+            verify_esp32c3_image(tmp_bin)
+        finally:
+            if os.path.exists(tmp_bin):
+                os.remove(tmp_bin)
+
+        cmd_v5 = build_esptool_flash_command("COM10", 921600, art, tmp_bin, esptool_major=5)
+        self.assertIn("write-flash", cmd_v5)
+        self.assertIn("default-reset", cmd_v5)
+        self.assertIn(tmp_bin, cmd_v5)
+
+        cmd_v4 = build_esptool_flash_command("COM10", 921600, art, tmp_bin, esptool_major=4)
+        self.assertIn("write_flash", cmd_v4)
+        self.assertIn("default_reset", cmd_v4)
+
+        sim_res = flash_board_with_patched_id(port="DEMO_USB_FLASH", bin_dir=bin_dir, target_id=99)
+        self.assertTrue(sim_res.success)
+        self.assertEqual(sim_res.patched_id, 99)
+
+    def test_unit_test_verdict_and_id_parsing(self):
+        from unit_test_tab import REQUIRED_STEPS, compute_overall_verdict, parse_board_id_from_responses
+
+        # All PASS -> PASS
+        all_pass = {k: "PASS" for k in REQUIRED_STEPS}
+        verdict, tag = compute_overall_verdict(all_pass)
+        self.assertEqual(tag, "PASS")
+        self.assertIn("PASS", verdict)
+
+        # Missing one step -> not PASS
+        incomplete = dict(all_pass, soft_id="PENDING")
+        verdict, tag = compute_overall_verdict(incomplete)
+        self.assertEqual(tag, "PENDING")
+
+        # Any FAIL -> FAIL even if others PASS
+        one_fail = dict(all_pass, dispense="FAIL")
+        verdict, tag = compute_overall_verdict(one_fail)
+        self.assertEqual(tag, "FAIL")
+
+        # ID parsing: match & mismatch
+        bid, matched = parse_board_id_from_responses(
+            "RESET_DONE_99_BOARD_99_MATCH", "BOARD_ID_99_99", "ID_MATCH_99"
+        )
+        self.assertEqual(bid, 99)
+        self.assertTrue(matched)
+
+        bid2, matched2 = parse_board_id_from_responses(
+            "RESET_DONE_99_BOARD_42_MISMATCH",
+            "BOARD_ID_99_42",
+            "ID_MISMATCH_HARD_99_BOARD_42",
+        )
+        self.assertEqual(bid2, 42)
+        self.assertFalse(matched2)
+
+        # Simulator support for ID 99
+        bus = RS485BusController(port="DEMO_SIMULATOR")
+        self.assertTrue(bus.connect())
+        ping99 = bus.ping_board(99)
+        self.assertTrue(ping99.success)
+        ok_bid, resp_bid = bus.get_board_id(99)
+        self.assertTrue(ok_bid)
+        self.assertEqual(resp_bid, "BOARD_ID_99_99")
+
 
 if __name__ == "__main__":
     unittest.main()

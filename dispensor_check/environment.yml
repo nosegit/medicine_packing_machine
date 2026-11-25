@@ -8,3 +8,4 @@ dependencies:
   - pip:
       - pyserial>=3.5
       - colorama>=0.4.6
+      - esptool>=4.7.0

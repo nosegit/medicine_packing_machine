@@ -23,12 +23,12 @@ Firmware for the Conveyor and Dispensing Subsystem of an automated Medicine Pack
   - **Station 1**: EN `4`, IN1 `24`, IN2 `25`
   - **Station 2**: EN `5`, IN1 `26`, IN2 `27`
   - **Station 3**: EN `6`, IN1 `28`, IN2 `29`
-- **Conveyor DC Motor (IBT-2 / BTS7960 43A High-Current Driver - Stress Test Setup)**:
+- **Conveyor DC Motor (IBT-2 / BTS7960 43A High-Current Driver)**:
   - `R_PWM` (Forward PWM): `21`
   - `L_PWM` (Reverse PWM): `20`
   - `R_EN`  (Right Enable): `19`
   - `L_EN`  (Left Enable): `18`
-  - **Protection**: Software ramp-up (~250ms) and ramp-down (~70ms fast decel) to eliminate inrush and inductive back-EMF current spikes.
+  - **Protection**: Software ramp-up (~250ms) and fast ramp-down (~70ms) dynamic brake to eliminate inrush and inductive back-EMF current spikes.
 
 ### 3. Photoelectric Sensors (E18 Infrared)
 - **Array Size**: 5 sensors (`photo_sensors[0..4]`)
@@ -63,6 +63,7 @@ pio run -e station_test
 pio run -e station_test2
 pio run -e station_test_home
 pio run -e station_stress_test
+pio run -e station_stress_home_test
 pio run -e ibt2_test
 pio run -e ibt2_raw_test
 pio run -e dc_comm_test

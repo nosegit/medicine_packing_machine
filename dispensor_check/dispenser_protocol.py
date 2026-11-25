@@ -168,7 +168,7 @@ class RS485BusController:
                 try:
                     bid = int(stripped.split("_")[1])
                     self._sim_attempts[bid] = self._sim_attempts.get(bid, 0) + 1
-                    if 1 <= bid <= 88:
+                    if 1 <= bid <= 88 or bid == 99:
                         if bid == 7 and self._sim_attempts[bid] == 1:
                             pass  # drop first attempt for board 7
                         else:

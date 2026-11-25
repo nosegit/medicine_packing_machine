@@ -1,0 +1,10 @@
+{
+  "additionalFiles": "",
+  "builtInLibrariesFolders": "C:\\Users\\supat\\AppData\\Local\\Arduino15\\libraries",
+  "compiler.optimization_flags": "-Os",
+  "customBuildProperties": "build.warn_data_percentage=75",
+  "fqbn": "esp32:esp32:adafruit_qtpy_esp32c3:UploadSpeed=921600,CDCOnBoot=default,CPUFreq=160,FlashFreq=80,FlashMode=qio,FlashSize=4M,PartitionScheme=default,DebugLevel=none,EraseFlash=none,ZigbeeMode=default",
+  "hardwareFolders": "c:\\Users\\supat\\AppData\\Local\\Arduino15\\packages",
+  "otherLibrariesFolders": "c:\\ArduinoLib\\libraries",
+  "sketchLocation": "D:\\OneDrive - TreemanTechnology\\Treeman\\Project\\LansingBusiness\\IPDMachine\\Code\\masterCode\\dispenserUnit\\dispenserUnit_V7_5"
+}

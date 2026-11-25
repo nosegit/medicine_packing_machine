@@ -19,6 +19,7 @@ from tkinter import ttk, messagebox, filedialog
 from typing import List, Optional, Dict, Any
 
 from dispenser_protocol import RS485BusController, PingResult
+from unit_test_tab import UnitTestTab
 
 try:
     import colorama
@@ -204,6 +205,15 @@ class DispenserTesterGUI(tk.Tk):
         tab_diag = ttk.Frame(self.notebook, padding=6)
         self.notebook.add(tab_diag, text=" 🛠 5. Quick / Direct Commands ")
         self._build_diag_tab(tab_diag)
+
+        # Tab 6: Single-Board Unit Test (USB Flash ID 99 + Step-by-Step QC)
+        self.tab_unit_test = UnitTestTab(
+            self.notebook,
+            bus=self.bus,
+            bus_lock=self.bus_lock,
+            status_callback=self._set_status_msg,
+        )
+        self.notebook.add(self.tab_unit_test, text=" 🧪 6. Unit Test ")
 
         # ── Bottom Status Bar ────────────────────────────────────────────────
         status_bar = ttk.Frame(self, relief=tk.SUNKEN, padding=(8, 3))
@@ -1072,6 +1082,8 @@ class DispenserTesterGUI(tk.Tk):
         """Stop all running tests immediately."""
         self.stop_requested.set()
         self.led_cycle_stop.set()
+        if hasattr(self, "tab_unit_test"):
+            self.tab_unit_test.abort()
         self._set_status_msg("Aborting operations...")
 
     # ── Test 1 Logic: Ping Scan ──────────────────────────────────────────────
