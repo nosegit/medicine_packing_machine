@@ -4,6 +4,19 @@
 #include "IBT2Driver.h"
 #include "E18Sensor.h"
 
+/*
+ * In-Memory Crash Log
+ * Records total runtime and cycles completed before a timeout crash
+ */
+struct CrashLog {
+  uint32_t totalRuntimeSec;  // Total runtime before crash (seconds)
+  uint32_t cyclesCompleted;  // Completed carrier cycles
+  uint16_t stallDurationSec; // Watchdog timeout duration
+  uint8_t  valid;            // 1 = crash logged, 0 = clean
+};
+
+CrashLog lastCrash = {0, 0, 0, 0};
+
 /* Blinker Heartbeat */
 Blinker blink;
 
@@ -71,10 +84,11 @@ uint8_t m4RevSpeedIdx = 0; // Starts at 25% (PWM 64)
 const uint8_t MAX_SPEED_IDX = 3; // 100% MAX SPEED (PWM 255)
 
 // Timing & Configuration
-const unsigned long LONG_PRESS_MS        = 1000; // 1.0s long press threshold
-const uint8_t       TOTAL_CARRIERS       = 16;   // 16 carriers for 1 full rotation
-unsigned long       carrierEdgeFilterMs  = 1000; // 1.0s window to clear carrier hole
-unsigned long       stressPauseDurationMs= 1000; // 1.0s pause between stress test cycles
+const unsigned long LONG_PRESS_MS        = 1000;  // 1.0s long press threshold
+const uint8_t       TOTAL_CARRIERS       = 16;    // 16 carriers for 1 full rotation
+const unsigned long STRESS_TIMEOUT_MS    = 10000; // 10.0s safety timeout if sensor not updated
+unsigned long       carrierEdgeFilterMs  = 1000;  // 1.0s window to clear carrier hole
+unsigned long       stressPauseDurationMs= 1000;  // 1.0s pause between stress test cycles
 
 // System Operational Modes
 enum class MotionMode {
@@ -95,6 +109,7 @@ enum class StressSubState {
 };
 StressSubState stressSubState       = StressSubState::MOVING;
 uint32_t       stressCycleCount     = 0;
+unsigned long  stressTestStartTime  = 0;
 unsigned long  stressPauseStartTime = 0;
 unsigned long  stressMoveStartTime  = 0;
 
@@ -126,6 +141,9 @@ unsigned long btn47DownTime = 0;
 bool btn45Held          = false;
 bool btn45LongTriggered = false;
 
+bool btn46Held          = false;
+bool btn46LongTriggered = false;
+
 // Dual Button (44 + 47) Long Press for Stress Test
 bool dualHeld          = false;
 bool dualLongTriggered = false;
@@ -137,6 +155,9 @@ void motion_update();
 void serial_update();
 void print_sensor_status();
 void print_help();
+void print_formatted_time(unsigned long ms);
+void print_crash_log();
+void reset_crash_log();
 void toggle_motor1();
 bool isConveyorMoving();
 
@@ -178,14 +199,18 @@ void setup() {
   Serial.println("=== STATION CONVEYOR CONTROLLER (HOME + 16 ROTATION + STRESS) ===");
   Serial.println("==================================================================");
   Serial.println("Hardware: Motor 1 = L298N | Motor 4 = IBT-2 (Pins: 21 RPWM, 20 LPWM, 19 R_EN, 18 L_EN)");
-  Serial.println("--- BUTTON FUNCTIONS ---");
+  Serial.println("--- BUTTON & TERMINAL CONTROLS ---");
   Serial.println("  BTN_HOME (Pin 45)      : Short Press = HOMING");
   Serial.println("                           Long Press (1s) = 1 FULL ROTATION (16 Carriers, No Slowdown)");
   Serial.println("  BTN_FORWARD (Pin 47)   : Short Press = FORWARD (25% -> 50% -> 75% -> 100%)");
   Serial.println("  BTN_REVERSE (Pin 44)   : Short Press = REVERSE (25% -> 50% -> 75% -> 100%)");
   Serial.println("  BTN_STOP (Pin 46)      : Short Press (Moving) = STOP CONVEYOR");
   Serial.println("                           Short Press (Idle)   = TOGGLE MOTOR 1 UP/DOWN");
+  Serial.println("                           Long Press (Idle 1s) = SHOW CRASH LOG IN TERMINAL");
   Serial.println("  BTN 47 + BTN 44        : Long Press Both (1s) = START/STOP STRESS TEST");
+  Serial.println("                           (Safety: Auto-stop if sensor not updated > 10s)");
+  Serial.println("  Serial Command 'L'     : Show Crash Log (Total runtime before crash)");
+  Serial.println("  Serial Command 'C'     : Reset / Clear Crash Report");
   Serial.println("------------------------------------------------------------------");
   Serial.print("Target Sensor: Photo [");
   Serial.print(HOME_SENSOR_INDEX);
@@ -231,6 +256,10 @@ void button_update() {
       // Toggle Continuous Stress Test!
       if (motionMode == MotionMode::STRESS_TEST) {
         Serial.println(">>> Buttons (47 + 44): Long press -> STOPPING Stress Test...");
+        Serial.print(">>> Stress Test Stopped. Total Runtime: ");
+        print_formatted_time(millis() - stressTestStartTime);
+        Serial.print(" | Cycles Completed: ");
+        Serial.println(stressCycleCount);
         stop_all_conveyor();
       } else {
         Serial.println(">>> Buttons (47 + 44): Long press -> STARTING STRESS TEST at MAX SPEED!");
@@ -258,6 +287,10 @@ void button_update() {
         // Short press detected: HOMING
         if (motionMode == MotionMode::STRESS_TEST) {
           Serial.println("Button (45): Short press during Stress Test -> Stopping Test");
+          Serial.print(">>> Stress Test Stopped. Total Runtime: ");
+          print_formatted_time(millis() - stressTestStartTime);
+          Serial.print(" | Cycles Completed: ");
+          Serial.println(stressCycleCount);
           stop_all_conveyor();
         } else {
           Serial.println("Button (45): Short press -> Starting HOMING...");
@@ -356,22 +389,37 @@ void button_update() {
     }
   }
 
-  // --- BUTTON 46: STOP CONVEYOR (Moving) OR TOGGLE MOTOR 1 (Idle) ---
+  // --- BUTTON 46: STOP CONVEYOR (Moving) OR TOGGLE MOTOR 1 (Short idle) OR SHOW CRASH LOG (Long idle) ---
   if (r46 != lastReading46 && (now - debounce46 > 50)) {
     debounce46 = now;
     lastReading46 = r46;
 
     if (r46 == LOW) {
+      btn46Held = true;
       btn46DownTime = now;
+      btn46LongTriggered = false;
     } else {
       // Released
       if (isConveyorMoving()) {
+        if (motionMode == MotionMode::STRESS_TEST) {
+          Serial.print(">>> Stress Test Stopped. Total Runtime: ");
+          print_formatted_time(millis() - stressTestStartTime);
+          Serial.print(" | Cycles Completed: ");
+          Serial.println(stressCycleCount);
+        }
         Serial.println("Button (46): Conveyor active -> STOPPING (Fast Ramp-Down + Active Dynamic Brake)");
         stop_all_conveyor();
-      } else {
+      } else if (btn46Held && !btn46LongTriggered) {
         Serial.print("Button (46): Conveyor idle -> Toggle ");
         toggle_motor1();
       }
+      btn46Held = false;
+    }
+  } else if (btn46Held && !btn46LongTriggered) {
+    if (!isConveyorMoving() && (now - btn46DownTime >= LONG_PRESS_MS)) {
+      btn46LongTriggered = true;
+      Serial.println("Button (46): Long press (1s) detected -> Displaying Last Crash Log:");
+      print_crash_log();
     }
   }
 }
@@ -427,6 +475,13 @@ void start_stress_test() {
   motionMode = MotionMode::STRESS_TEST;
   stressSubState = StressSubState::MOVING;
   stressCycleCount = 0;
+  stressTestStartTime = millis();
+
+  // Reset any previous crash report when a new stress test begins
+  lastCrash.valid = 0;
+  lastCrash.totalRuntimeSec = 0;
+  lastCrash.cyclesCompleted = 0;
+  lastCrash.stallDurationSec = 0;
 
   lastCarrierDetectTime = millis();
   stressMoveStartTime = millis();
@@ -440,6 +495,8 @@ void start_stress_test() {
   Serial.print(">>> [STRESS TEST STARTED] Speed: PWM ");
   Serial.print(SPEED_LEVELS[MAX_SPEED_IDX]);
   Serial.println(" (100% MAX SPEED) | Smooth Launch + Fast Ramp-Down Brake | 1s Pause");
+  Serial.println(">>> Safety: 10s sensor watchdog active (halts if sensor not updated)");
+  Serial.println(">>> Runtime counter initialized: 0h 0m 0s");
   Serial.println("==================================================================");
 }
 
@@ -519,6 +576,21 @@ void motion_update() {
   // --- C. CONTINUOUS STRESS TEST HANDLER ---
   else if (motionMode == MotionMode::STRESS_TEST) {
     if (stressSubState == StressSubState::MOVING) {
+      // 10-second watchdog: if sensor is not updated/detected for longer than 10s, abort stress test
+      if (millis() - stressMoveStartTime >= STRESS_TIMEOUT_MS) {
+        unsigned long crashDuration = millis() - stressTestStartTime;
+        stop_all_conveyor();
+
+        // Save crash log in memory
+        lastCrash.totalRuntimeSec = (uint32_t)(crashDuration / 1000);
+        lastCrash.cyclesCompleted = stressCycleCount;
+        lastCrash.stallDurationSec = (uint16_t)((millis() - stressMoveStartTime) / 1000);
+        lastCrash.valid = 1;
+
+        print_crash_log();
+        return;
+      }
+
       if (sensorTriggered) {
         if (millis() - lastCarrierDetectTime >= carrierEdgeFilterMs) {
           // Hit sensor: Very fast rampdown to stop
@@ -530,12 +602,17 @@ void motion_update() {
           lastCarrierDetectTime = millis();
 
           unsigned long transitTime = millis() - stressMoveStartTime;
+          unsigned long currentRuntime = millis() - stressTestStartTime;
           Serial.println("------------------------------------------------------------------");
           Serial.print(">>> [STRESS TEST] Cycle #");
           Serial.print(stressCycleCount);
           Serial.print(" reached station in ");
           Serial.print(transitTime);
           Serial.println(" ms.");
+          Serial.print(">>> Runtime: ");
+          print_formatted_time(currentRuntime);
+          Serial.print(" | Completed Cycles: ");
+          Serial.println(stressCycleCount);
           Serial.print(">>> FAST RAMP-DOWN + ACTIVE DYNAMIC BRAKE HIT! Pausing for ");
           Serial.print(stressPauseDurationMs);
           Serial.println(" ms...");
@@ -603,7 +680,13 @@ void print_sensor_status() {
     case MotionMode::STRESS_TEST:
       Serial.print("STRESS_TEST (");
       Serial.print(stressSubState == StressSubState::MOVING ? "MOVING" : "PAUSED");
-      Serial.print(")");
+      Serial.print(") | Runtime: ");
+      print_formatted_time(millis() - stressTestStartTime);
+      if (stressSubState == StressSubState::MOVING) {
+        Serial.print(" [Watchdog: ");
+        Serial.print((millis() - stressMoveStartTime) / 1000.0f, 1);
+        Serial.print("s/10s]");
+      }
       break;
   }
   Serial.print(" | Motor4 PWM: ");
@@ -612,6 +695,14 @@ void print_sensor_status() {
   Serial.print(motor4.getTargetSpeed());
   Serial.print(" | Stress Cycles: ");
   Serial.println(stressCycleCount);
+
+  if (lastCrash.valid == 1) {
+    Serial.print("Last Crash Log: Total Runtime = ");
+    print_formatted_time((unsigned long)lastCrash.totalRuntimeSec * 1000UL);
+    Serial.print(" | Cycles Completed = ");
+    Serial.print(lastCrash.cyclesCompleted);
+    Serial.println(" (Press 'L' for full report)");
+  }
 }
 
 void print_help() {
@@ -619,6 +710,8 @@ void print_help() {
   Serial.println(" 'H' / 'h' : Start HOMING (Move to next home sensor)");
   Serial.println(" 'R' / 'r' : 1 FULL ROTATION (16 Carriers at MAX speed, no slowdown at 15)");
   Serial.println(" 'X' / 'x' : Start / Stop Continuous STRESS TEST");
+  Serial.println(" 'L' / 'l' : Show LAST CRASH LOG (Total time & cycles before crash)");
+  Serial.println(" 'C' / 'c' : Reset / Clear Crash Report");
   Serial.println(" 'F' / 'f' : Conveyor FORWARD (Starts at 25% -> cycles 50% -> 75% -> 100%)");
   Serial.println(" 'B' / 'b' : Conveyor REVERSE (Starts at 25% -> cycles 50% -> 75% -> 100%)");
   Serial.println(" 'S' / 's' : STOP Conveyor (Fast Ramp-Down + Dynamic Brake)");
@@ -646,12 +739,22 @@ void serial_update() {
     } else if (c == 'X' || c == 'x') {
       if (motionMode == MotionMode::STRESS_TEST) {
         Serial.println("Serial: Stopping Stress Test...");
+        Serial.print(">>> Stress Test Stopped. Total Runtime: ");
+        print_formatted_time(millis() - stressTestStartTime);
+        Serial.print(" | Cycles Completed: ");
+        Serial.println(stressCycleCount);
         stop_all_conveyor();
       } else {
         Serial.println("Serial: Starting Stress Test at MAX SPEED!");
         start_stress_test();
       }
     } else if (c == 'S' || c == 's') {
+      if (motionMode == MotionMode::STRESS_TEST) {
+        Serial.print(">>> Stress Test Stopped. Total Runtime: ");
+        print_formatted_time(millis() - stressTestStartTime);
+        Serial.print(" | Cycles Completed: ");
+        Serial.println(stressCycleCount);
+      }
       Serial.println("Serial: STOP requested.");
       stop_all_conveyor();
     } else if (c == 'K' || c == 'k') {
@@ -741,8 +844,65 @@ void serial_update() {
       Serial.println(" ms");
     } else if (c == 'P' || c == 'p') {
       print_sensor_status();
+    } else if (c == 'L' || c == 'l') {
+      print_crash_log();
+    } else if (c == 'C' || c == 'c') {
+      reset_crash_log();
     } else if (c == '?') {
       print_help();
     }
   }
+}
+
+// Reset / Clear the crash report
+void reset_crash_log() {
+  lastCrash.valid = 0;
+  lastCrash.totalRuntimeSec = 0;
+  lastCrash.cyclesCompleted = 0;
+  lastCrash.stallDurationSec = 0;
+  Serial.println(">>> Crash report RESET / CLEARED (system clean).");
+}
+
+// Format duration in hours, minutes, and seconds
+void print_formatted_time(unsigned long ms) {
+  unsigned long totalSec = ms / 1000;
+  unsigned long hours = totalSec / 3600;
+  unsigned long minutes = (totalSec % 3600) / 60;
+  unsigned long seconds = totalSec % 60;
+
+  if (hours > 0) {
+    Serial.print(hours);
+    Serial.print(" hr ");
+  }
+  Serial.print(minutes);
+  Serial.print(" min ");
+  Serial.print(seconds);
+  Serial.print(" sec");
+}
+
+// Display full Crash Log from RAM
+void print_crash_log() {
+  Serial.println();
+  Serial.println("==================================================================");
+  Serial.println("===================== [LAST CRASH REPORT LOG] ====================");
+  Serial.println("==================================================================");
+  if (lastCrash.valid == 1) {
+    Serial.print(">>> TOTAL TIME BEFORE CRASH   : ");
+    print_formatted_time((unsigned long)lastCrash.totalRuntimeSec * 1000UL);
+    Serial.print(" (");
+    Serial.print(lastCrash.totalRuntimeSec);
+    Serial.println(" total seconds)");
+    Serial.print(">>> TOTAL CYCLES COMPLETED    : ");
+    Serial.println(lastCrash.cyclesCompleted);
+    Serial.print(">>> FAILED ON CYCLE NUMBER    : #");
+    Serial.println(lastCrash.cyclesCompleted + 1);
+    Serial.print(">>> TIMEOUT DURATION AT STALL : ");
+    Serial.print(lastCrash.stallDurationSec);
+    Serial.println(" seconds without sensor trigger");
+    Serial.println(">>> REASON                    : E18 Home Sensor failed to update within 10s");
+  } else {
+    Serial.println(">>> No crash recorded in memory (system clean).");
+  }
+  Serial.println("==================================================================");
+  Serial.println();
 }
