@@ -1,21 +1,27 @@
 #include <Arduino.h>
+#include <stddef.h>
 #include "Blinker.h"
 #include "L298NDriver.h"
 #include "IBT2Driver.h"
 #include "E18Sensor.h"
 
 /*
- * In-Memory Crash Log
- * Records total runtime and cycles completed before a timeout crash
+ * Persistent In-Memory Crash Log (.noinit SRAM)
+ * Survives USB/DTR hardware resets as long as the MCU remains powered.
+ * Records total runtime and cycles completed before a timeout crash.
  */
+static const uint32_t CRASH_LOG_MAGIC = 0x43525348UL; // "CRSH"
+
 struct CrashLog {
+  uint32_t magic;            // Signature to distinguish valid SRAM from cold-boot noise
   uint32_t totalRuntimeSec;  // Total runtime before crash (seconds)
   uint32_t cyclesCompleted;  // Completed carrier cycles
   uint16_t stallDurationSec; // Watchdog timeout duration
   uint8_t  valid;            // 1 = crash logged, 0 = clean
+  uint32_t checksum;         // Integrity checksum across fields
 };
 
-CrashLog lastCrash = {0, 0, 0, 0};
+CrashLog lastCrash __attribute__((section(".noinit")));
 
 /* Blinker Heartbeat */
 Blinker blink;
@@ -158,6 +164,9 @@ void print_help();
 void print_formatted_time(unsigned long ms);
 void print_crash_log();
 void reset_crash_log();
+void clear_crash_log_data();
+void init_crash_log_sram();
+uint32_t compute_crash_log_checksum(const CrashLog& log);
 void toggle_motor1();
 bool isConveyorMoving();
 
@@ -222,8 +231,16 @@ void setup() {
   Serial.print(SPEED_PERCENT[m4FwdSpeedIdx]);
   Serial.print("%) | Auto Speed: PWM ");
   Serial.print(SPEED_LEVELS[MAX_SPEED_IDX]);
-  Serial.println(" (100% MAX)");
+  Serial.print(" (100% MAX)");
+  Serial.println();
   Serial.println("==================================================================");
+
+  // Validate .noinit SRAM crash log (preserves crash data across USB/DTR resets)
+  init_crash_log_sram();
+  if (lastCrash.valid == 1) {
+    Serial.println(">>> [SRAM LOG PRESERVED] Unread crash log recovered after reset:");
+    print_crash_log();
+  }
 }
 
 void loop() {
@@ -478,10 +495,7 @@ void start_stress_test() {
   stressTestStartTime = millis();
 
   // Reset any previous crash report when a new stress test begins
-  lastCrash.valid = 0;
-  lastCrash.totalRuntimeSec = 0;
-  lastCrash.cyclesCompleted = 0;
-  lastCrash.stallDurationSec = 0;
+  clear_crash_log_data();
 
   lastCarrierDetectTime = millis();
   stressMoveStartTime = millis();
@@ -581,11 +595,13 @@ void motion_update() {
         unsigned long crashDuration = millis() - stressTestStartTime;
         stop_all_conveyor();
 
-        // Save crash log in memory
+        // Save crash log in persistent (.noinit) SRAM
+        lastCrash.magic = CRASH_LOG_MAGIC;
         lastCrash.totalRuntimeSec = (uint32_t)(crashDuration / 1000);
         lastCrash.cyclesCompleted = stressCycleCount;
         lastCrash.stallDurationSec = (uint16_t)((millis() - stressMoveStartTime) / 1000);
         lastCrash.valid = 1;
+        lastCrash.checksum = compute_crash_log_checksum(lastCrash);
 
         print_crash_log();
         return;
@@ -854,12 +870,40 @@ void serial_update() {
   }
 }
 
-// Reset / Clear the crash report
-void reset_crash_log() {
-  lastCrash.valid = 0;
+// Compute FNV-1a checksum across CrashLog fields (excluding checksum itself)
+uint32_t compute_crash_log_checksum(const CrashLog& log) {
+  uint32_t h = 2166136261UL;
+  const uint8_t* p = reinterpret_cast<const uint8_t*>(&log);
+  size_t len = offsetof(CrashLog, checksum);
+  for (size_t i = 0; i < len; i++) {
+    h ^= p[i];
+    h *= 16777619UL;
+  }
+  return h;
+}
+
+// Clear CrashLog fields while keeping valid .noinit magic & checksum
+void clear_crash_log_data() {
+  lastCrash.magic = CRASH_LOG_MAGIC;
   lastCrash.totalRuntimeSec = 0;
   lastCrash.cyclesCompleted = 0;
   lastCrash.stallDurationSec = 0;
+  lastCrash.valid = 0;
+  lastCrash.checksum = compute_crash_log_checksum(lastCrash);
+}
+
+// Validate .noinit SRAM crash log; zero it only on cold power-on / corruption
+void init_crash_log_sram() {
+  if (lastCrash.magic != CRASH_LOG_MAGIC ||
+      lastCrash.checksum != compute_crash_log_checksum(lastCrash) ||
+      lastCrash.valid > 1) {
+    clear_crash_log_data();
+  }
+}
+
+// Reset / Clear the crash report
+void reset_crash_log() {
+  clear_crash_log_data();
   Serial.println(">>> Crash report RESET / CLEARED (system clean).");
 }
 
