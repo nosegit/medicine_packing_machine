@@ -43,7 +43,7 @@ if ($foundPython) {
     }
     Write-Host "[INFO] Launching ESP32 Bus Tester GUI via: $foundPython" -ForegroundColor Green
     Write-Host "[INFO] Terminal output active. Close the GUI window to exit." -ForegroundColor Cyan
-    & $foundPython -u "$scriptDir\gui_app.py"
+    & $foundPython -u "$scriptDir\src\gui_app.py"
     exit $LASTEXITCODE
 }
 
@@ -64,7 +64,7 @@ if ($conda) {
     }
     Write-Host "[INFO] Launching via conda run..." -ForegroundColor Green
     Write-Host "[INFO] Terminal output active. Close the GUI window to exit." -ForegroundColor Cyan
-    & conda run --no-capture-output -n $envName python -u "$scriptDir\gui_app.py"
+    & conda run --no-capture-output -n $envName python -u "$scriptDir\src\gui_app.py"
     exit $LASTEXITCODE
 }
 
@@ -74,7 +74,7 @@ if ($python) {
     Write-Host "[INFO] Conda not found. Launching via system Python in PATH..." -ForegroundColor Yellow
     python -m pip install -q -r "$scriptDir\requirements.txt"
     Write-Host "[INFO] Terminal output active. Close the GUI window to exit." -ForegroundColor Cyan
-    & python -u "$scriptDir\gui_app.py"
+    & python -u "$scriptDir\src\gui_app.py"
     exit $LASTEXITCODE
 }
 

@@ -3,8 +3,15 @@ Unit tests for ESP32 Daisy Chain RS-485 Protocol and Parser.
 Tests string parsing, regex matching, and response handling.
 """
 
+import os
+import sys
 import unittest
 import re
+
+SRC_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "src"))
+if SRC_DIR not in sys.path:
+    sys.path.insert(0, SRC_DIR)
+
 from dispenser_protocol import PingResult, RS485BusController
 from gui_app import parse_id_range
 

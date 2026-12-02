@@ -49,12 +49,13 @@ class FlashResult:
 
 
 def get_default_bin_dir() -> str:
-    """Return the default compiled ESP32-C3 binFile directory next to this module."""
-    base_dir = os.path.dirname(os.path.abspath(__file__))
-    candidate = os.path.join(base_dir, "binFile", "esp32.esp32.adafruit_qtpy_esp32c3")
+    """Return the default compiled ESP32-C3 binFile directory in firmware/binFile."""
+    project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    firmware_bin = os.path.join(project_root, "firmware", "binFile")
+    candidate = os.path.join(firmware_bin, "esp32.esp32.adafruit_qtpy_esp32c3")
     if os.path.isdir(candidate):
         return candidate
-    return os.path.join(base_dir, "binFile")
+    return firmware_bin
 
 
 def load_flash_artifacts(bin_dir: str) -> FlashArtifactSet:

@@ -157,7 +157,7 @@ if %errorlevel% equ 0 (
     echo [INFO] Starting GUI using system Python...
     echo [INFO] Live terminal logging active:
     echo ---------------------------------------------------------
-    python -u "%~dp0gui_app.py"
+    python -u "%~dp0src\gui_app.py"
     if errorlevel 1 (
         echo.
         echo [ERROR] GUI exited with error code %errorlevel%.
@@ -223,7 +223,7 @@ if defined ENV_PYTHON if exist "%ENV_PYTHON%" (
     echo [INFO] Live terminal logging active:
     echo ---------------------------------------------------------
     echo.
-    "%ENV_PYTHON%" -u "%~dp0gui_app.py"
+    "%ENV_PYTHON%" -u "%~dp0src\gui_app.py"
     if errorlevel 1 (
         echo.
         echo [ERROR] GUI exited with error code %errorlevel%.
@@ -247,7 +247,7 @@ echo [INFO] Starting GUI via conda run...
 echo [INFO] Live terminal logging active:
 echo ---------------------------------------------------------
 echo.
-call "%CONDA_CMD%" run --no-capture-output -n %ENV_NAME% python -u "%~dp0gui_app.py"
+call "%CONDA_CMD%" run --no-capture-output -n %ENV_NAME% python -u "%~dp0src\gui_app.py"
 if errorlevel 1 (
     echo.
     echo [ERROR] Failed to start GUI (exit code %errorlevel%).

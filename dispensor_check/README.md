@@ -6,10 +6,10 @@ Complete diagnostic and verification software for daisy-chained ESP32-C3 dispens
 
 ## 🚀 How to Run
 
-Double-click **[run_gui.bat](file:///C:/Users/nose/Desktop/New%20folder%20(4)/dispensor_check/run_gui.bat)** or run in terminal:
+Double-click **[run_gui.bat](run_gui.bat)** (or run `./run_gui.ps1`) or run in terminal:
 ```powershell
 conda activate dispenser_check
-python gui_app.py
+python src/gui_app.py
 ```
 
 ---
@@ -59,8 +59,18 @@ python gui_app.py
 
 ## 📂 Project Structure
 
-- [gui_app.py](file:///C:/Users/nose/Desktop/New%20folder%20(4)/dispensor_check/gui_app.py) - Full 5-tab GUI testing station
-- [dispenser_protocol.py](file:///C:/Users/nose/Desktop/New%20folder%20(4)/dispensor_check/dispenser_protocol.py) - Half-duplex RS-485 controller & protocol parser
-- [cli_ping.py](file:///C:/Users/nose/Desktop/New%20folder%20(4)/dispensor_check/cli_ping.py) - Headless CLI tool
-- [run_gui.bat](file:///C:/Users/nose/Desktop/New%20folder%20(4)/dispensor_check/run_gui.bat) - 1-click batch launcher
-- [dispenserUnit_V7_5.ino](file:///C:/Users/nose/Desktop/New%20folder%20(4)/dispensor_check/dispenserUnit_V7_5.ino) - ESP32 firmware source
+- [run_gui.bat](run_gui.bat) / [run_gui.ps1](run_gui.ps1) - 1-click GUI launchers
+- [requirements.txt](requirements.txt) / [environment.yml](environment.yml) - Python & Conda dependencies
+- `src/`
+  - [src/gui_app.py](src/gui_app.py) - Full multi-tab GUI testing station
+  - [src/unit_test_tab.py](src/unit_test_tab.py) - Unit Test QC tab (USB flash + full board check)
+  - [src/dispenser_protocol.py](src/dispenser_protocol.py) - Half-duplex RS-485 controller & protocol parser
+  - [src/firmware_flasher.py](src/firmware_flasher.py) - ESP32-C3 binary ID patcher & `esptool` USB flasher
+  - [src/cli_ping.py](src/cli_ping.py) - Headless CLI ping tool
+- `tests/`
+  - [tests/test_protocol.py](tests/test_protocol.py) - Unit tests (`python -m unittest discover -s tests`)
+- `firmware/`
+  - [firmware/dispenserUnit_V7_5.ino](firmware/dispenserUnit_V7_5.ino) - ESP32 firmware source
+  - `firmware/binFile/` - Compiled ESP32-C3 binary artifacts
+- `docs/`
+  - [docs/communication.txt](docs/communication.txt) - RS-485 protocol notes
