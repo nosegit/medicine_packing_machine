@@ -1,0 +1,9 @@
+name: kamoer_stepper
+channels:
+  - defaults
+dependencies:
+  - python=3.11
+  - tk
+  - pip
+  - pip:
+      - pyserial>=3.5
