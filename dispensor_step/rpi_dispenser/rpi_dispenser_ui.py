@@ -1138,19 +1138,20 @@ class RpiDispenserApp(tk.Tk):
             font=("DejaVu Sans", 9, "bold"),
         ).pack(side="right")
 
-        # One-tap quick dispense shortcuts: 10, 20, 30 pills
+        # Quick target N shortcuts: 10, 20, 30 pills (selects N; start via DISPENSE N PILLS)
         shortcut_row = tk.Frame(disp_card, bg=self.CARD)
         shortcut_row.pack(fill="x", pady=(4, 5))
         for i, amount in enumerate((10, 20, 30)):
             shortcut_row.columnconfigure(i, weight=1)
             tk.Button(
                 shortcut_row,
-                text=f"DISP {amount}",
+                text=f"{amount} PILLS",
                 command=lambda amt=amount: self.on_dispense_shortcut(amt),
                 bg=self.BLUE,
                 fg="#ffffff",
                 activebackground="#0369a1",
                 activeforeground="#ffffff",
+                highlightthickness=0,
                 relief="flat",
                 font=("DejaVu Sans", 12, "bold"),
                 pady=7,
@@ -1888,14 +1889,11 @@ class RpiDispenserApp(tk.Tk):
         self._run_bg(lambda: self.controller.dispense_n(target, reset_total=reset_total))
 
     def on_dispense_shortcut(self, amount: int) -> None:
-        """One-tap shortcut to immediately dispense 10, 20, or 30 pills."""
+        """Select 10, 20, or 30 pills as target N without starting immediately."""
         target = max(1, int(amount))
         self.var_target_n.set(target)
-        reset_total = self.var_reset_before_dispense.get()
         self.controller.config.target_pills = target
-        self.controller.config.reset_before_dispense = reset_total
         self._save_current_config(self.controller.config)
-        self._run_bg(lambda: self.controller.dispense_n(target, reset_total=reset_total))
 
     def _read_settings_form(self) -> DispenserConfig:
         port = self.var_set_port.get().strip() or DEFAULT_MOTOR_PORT

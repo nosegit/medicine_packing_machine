@@ -224,16 +224,23 @@ class TestRpiDispenserAppSmoke(unittest.TestCase):
             app._drain_ui_queue()
             self.assertEqual(app.controller.config.speed, 35)
 
-            # Test 10 / 20 / 30 dispense shortcuts update target N & start batch
+            # Test 10 / 20 / 30 shortcuts set target N without starting immediately
             for shortcut_n in (10, 20, 30):
                 app.on_dispense_shortcut(shortcut_n)
-                deadline = time.time() + 1.0
-                while not app.controller.motor_running and time.time() < deadline:
-                    time.sleep(0.01)
                 self.assertEqual(app.var_target_n.get(), shortcut_n)
-                self.assertTrue(app.controller.dispense_active)
-                self.assertEqual(app.controller.target_pills, shortcut_n)
-                app.controller.stop()
+                self.assertEqual(app.controller.config.target_pills, shortcut_n)
+                self.assertFalse(app.controller.motor_running)
+                self.assertFalse(app.controller.dispense_active)
+
+            # Start dispensing via DISPENSE N PILLS button
+            app.on_dispense_shortcut(10)
+            app.on_dispense_n()
+            deadline = time.time() + 1.0
+            while not app.controller.motor_running and time.time() < deadline:
+                time.sleep(0.01)
+            self.assertTrue(app.controller.dispense_active)
+            self.assertEqual(app.controller.target_pills, 10)
+            app.controller.stop()
 
             # Dispense 2 pills via manual test pulses
             app.controller.dispense_n(2, reset_total=True)

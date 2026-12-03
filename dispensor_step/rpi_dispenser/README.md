@@ -23,7 +23,7 @@ Running `./setup_rpi_env.sh` also creates a **Pill Dispenser UI** desktop icon (
 
 ## Features
 
-- **CONTROL** page: Pill Count readout, Reset Count, manual Start/Stop, Speed change, custom Dispense N Pills, and one-tap shortcuts (**DISP 10**, **DISP 20**, **DISP 30**, or `F1`/`F2`/`F3`).
+- **CONTROL** page: Pill Count readout, Reset Count, manual Start/Stop, Speed change, quick target shortcuts (**10 PILLS**, **20 PILLS**, **30 PILLS**, or `F1`/`F2`/`F3`), and **DISPENSE N PILLS** start button.
 - **PIN & DEBOUNCE** page: Sensor GPIO pin selector, Pull-Up toggle, and Debounce controls (`ms`/`s`, presets `Off`..`100ms`).
 - **MOTOR SETTINGS** page: Serial port scan, Baud, Motor ID, Step Angle, Subdivision, Default Speed, Wait Reply, and Simulation Mode.
 - **LOG** page: Live hardware and event log.
