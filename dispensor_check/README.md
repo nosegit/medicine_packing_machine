@@ -60,17 +60,32 @@ python src/gui_app.py
 ## 📂 Project Structure
 
 - [run_gui.bat](run_gui.bat) / [run_gui.ps1](run_gui.ps1) - 1-click GUI launchers
+- [run_web.bat](run_web.bat) / [run_web.ps1](run_web.ps1) - 1-click Mobile Web Control server launchers
 - [requirements.txt](requirements.txt) / [environment.yml](environment.yml) - Python & Conda dependencies
 - `src/`
   - [src/gui_app.py](src/gui_app.py) - Full multi-tab GUI testing station
+  - [src/web_server.py](src/web_server.py) - Mobile web server for RS-485 Ping & Relay Power control
+  - [src/relay_controller.py](src/relay_controller.py) - USB-Serial controller for Arduino Uno/Nano relay (pin A5)
   - [src/unit_test_tab.py](src/unit_test_tab.py) - Unit Test QC tab (USB flash + full board check)
   - [src/dispenser_protocol.py](src/dispenser_protocol.py) - Half-duplex RS-485 controller & protocol parser
   - [src/firmware_flasher.py](src/firmware_flasher.py) - ESP32-C3 binary ID patcher & `esptool` USB flasher
   - [src/cli_ping.py](src/cli_ping.py) - Headless CLI ping tool
 - `tests/`
   - [tests/test_protocol.py](tests/test_protocol.py) - Unit tests (`python -m unittest discover -s tests`)
+  - [tests/test_web_interface.py](tests/test_web_interface.py) - Relay controller & mobile web server tests
 - `firmware/`
   - [firmware/dispenserUnit_V7_5.ino](firmware/dispenserUnit_V7_5.ino) - ESP32 firmware source
+  - [firmware/arduino_relay_power/arduino_relay_power.ino](firmware/arduino_relay_power/arduino_relay_power.ino) - Arduino Uno/Nano relay power firmware (Pin A5, Active-LOW)
   - `firmware/binFile/` - Compiled ESP32-C3 binary artifacts
 - `docs/`
   - [docs/communication.txt](docs/communication.txt) - RS-485 protocol notes
+
+---
+
+## 📱 Mobile Web Control (Ping + Relay Power on Pin A5)
+
+1. Upload [firmware/arduino_relay_power/arduino_relay_power.ino](firmware/arduino_relay_power/arduino_relay_power.ino) to your Arduino Uno / Nano (`115200` baud, Relay `IN` wired to pin `A5`, Active-LOW: `LOW` = ON, `HIGH` = OFF).
+2. Plug both the **USB-RS485 adapter** and **Arduino Uno/Nano** into the PC.
+3. Run **[run_web.bat](run_web.bat)** (or `./run_web.ps1`, or `python src/web_server.py --rs485-port COM3 --relay-port COM4`).
+   - For offline testing without hardware: `python src/web_server.py --demo`
+4. Open the printed **Mobile URL** (e.g. `http://<PC-IP>:8080`) on your phone's web browser (same Wi-Fi network), select the two COM ports under **USB Port Connections** if not passed on startup, then toggle power and ping boards.
