@@ -88,4 +88,5 @@ python src/gui_app.py
 2. Plug both the **USB-RS485 adapter** and **Arduino Uno/Nano** into the PC.
 3. Run **[run_web.bat](run_web.bat)** (or `./run_web.ps1`, or `python src/web_server.py --rs485-port COM3 --relay-port COM4`).
    - For offline testing without hardware: `python src/web_server.py --demo`
-4. Open the printed **Mobile URL** (e.g. `http://<PC-IP>:8080`) on your phone's web browser (same Wi-Fi network), select the two COM ports under **USB Port Connections** if not passed on startup, then toggle power and ping boards.
+4. Open the fixed mDNS URL **`http://dispenser.local:8080`** (or the printed **Mobile URL** `http://<PC-IP>:8080`) on your phone's web browser (same Wi-Fi network), select the two COM ports under **USB Port Connections** if not passed on startup, then toggle power and ping boards.
+   - To customize the `.local` hostname: `--mdns-name mybox` (serves `http://mybox.local:8080`), or disable with `--no-mdns`.

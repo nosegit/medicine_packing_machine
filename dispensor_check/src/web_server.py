@@ -26,6 +26,11 @@ if SRC_DIR not in sys.path:
     sys.path.insert(0, SRC_DIR)
 
 from dispenser_protocol import RS485BusController
+from mdns_service import (
+    MDNSAdvertiser,
+    normalize_mdns_hostname,
+    select_mdns_ipv4_addresses,
+)
 from relay_controller import RelayController
 
 
@@ -284,7 +289,7 @@ INDEX_HTML = r"""<!DOCTYPE html>
       <div class="header">
         <div>
           <h1>Dispenser Control</h1>
-          <div class="sub">Relay Pin A5 (Active-LOW) &bull; RS-485 Ping</div>
+          <div class="sub">Relay Pin A5 (Active-LOW) &bull; RS-485 Ping<span id="mdnsSub"></span></div>
         </div>
         <div class="pills">
           <span id="relayPill" class="pill off">Relay: --</span>
@@ -442,6 +447,10 @@ INDEX_HTML = r"""<!DOCTYPE html>
       stateSnapshot = data;
       const relay = data.relay || {};
       const rs485 = data.rs485 || {};
+      const mdnsSub = document.getElementById('mdnsSub');
+      if (mdnsSub) {
+        mdnsSub.textContent = data.mdns_url ? ` • ${data.mdns_url}` : '';
+      }
 
       // Pills
       const relayPill = document.getElementById('relayPill');
@@ -758,6 +767,7 @@ class WebControlApp:
         self.logs: deque = deque(maxlen=150)
         self.logs_lock = threading.Lock()
         self.bus_lock = threading.Lock()
+        self.mdns_url: str = ""
 
         self.bus = RS485BusController(
             baudrate=rs485_baud,
@@ -821,6 +831,7 @@ class WebControlApp:
                 "power": self.relay.power_on if relay_connected else None,
                 "error": self.relay.last_error,
             },
+            "mdns_url": self.mdns_url,
             "logs": log_lines,
         }
 
@@ -1061,18 +1072,28 @@ def make_handler(app: WebControlApp):
     return DispenserWebHandler
 
 
+def get_primary_lan_ip() -> Optional[str]:
+    """Return the primary default-route IPv4 address if available."""
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            sock.connect(("8.8.8.8", 80))
+            primary = sock.getsockname()[0]
+        finally:
+            sock.close()
+        if primary and not primary.startswith("127."):
+            return primary
+    except Exception:
+        pass
+    return None
+
+
 def get_local_lan_ips() -> List[str]:
     """Return non-loopback IPv4 addresses for printing mobile access URLs."""
     ips: List[str] = []
-    try:
-        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        sock.connect(("8.8.8.8", 80))
-        primary = sock.getsockname()[0]
-        sock.close()
-        if primary and not primary.startswith("127."):
-            ips.append(primary)
-    except Exception:
-        pass
+    primary = get_primary_lan_ip()
+    if primary:
+        ips.append(primary)
 
     try:
         for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
@@ -1105,8 +1126,21 @@ def main() -> None:
     parser.add_argument("--relay-baud", type=int, default=115200, help="Arduino Relay baudrate (default: 115200)")
     parser.add_argument("--host", default="0.0.0.0", help="Bind host (default: 0.0.0.0 for LAN/mobile access)")
     parser.add_argument("--http-port", type=int, default=8080, help="HTTP port (default: 8080)")
+    parser.add_argument(
+        "--mdns-name",
+        default="dispenser",
+        help="mDNS hostname for fixed .local URL (default: dispenser -> dispenser.local)",
+    )
+    parser.add_argument("--no-mdns", action="store_true", help="Disable mDNS (.local) responder")
     parser.add_argument("--demo", action="store_true", help="Connect both RS-485 and Relay to DEMO_SIMULATOR")
     args = parser.parse_args()
+
+    mdns_hostname = ""
+    if not args.no_mdns:
+        try:
+            mdns_hostname = normalize_mdns_hostname(args.mdns_name)
+        except ValueError as exc:
+            parser.error(str(exc))
 
     app = WebControlApp(rs485_baud=args.rs485_baud, relay_baud=args.relay_baud)
 
@@ -1119,13 +1153,36 @@ def main() -> None:
 
     server = create_server(app, host=args.host, http_port=args.http_port)
 
+    primary_ip = get_primary_lan_ip()
+    lan_ips = get_local_lan_ips()
+    mdns: Optional[MDNSAdvertiser] = None
+    mdns_status_msg = "Disabled (--no-mdns)"
+    if not args.no_mdns:
+        mdns_ips = select_mdns_ipv4_addresses(args.host, lan_ips, primary_ip=primary_ip)
+        mdns = MDNSAdvertiser(
+            hostname=mdns_hostname,
+            port=args.http_port,
+            addresses=mdns_ips,
+            log_callback=lambda msg, lvl="INFO": app.add_log("MDNS", msg, lvl),
+        )
+        ok_mdns, detail = mdns.start()
+        if ok_mdns:
+            app.mdns_url = mdns.url
+            mdns_status_msg = f"{mdns.url}  (via {detail})"
+        else:
+            mdns_status_msg = f"Unavailable ({detail})"
+
     print("=" * 64)
     print(" Dispenser Mobile Web Control Server")
     print("=" * 64)
+    print(f" Fixed URL    : {mdns_status_msg}")
     print(f" Local PC URL : http://127.0.0.1:{args.http_port}")
-    for ip in get_local_lan_ips():
+    for ip in lan_ips:
         print(f" Mobile URL   : http://{ip}:{args.http_port}")
-    print(" Tip: Connect your phone to the same Wi-Fi and open a Mobile URL.")
+    if app.mdns_url:
+        print(f" Tip: Open {app.mdns_url} on your phone or PC (same Wi-Fi).")
+    else:
+        print(" Tip: Connect your phone to the same Wi-Fi and open a Mobile URL.")
     print(" Press Ctrl+C to stop.")
     print("=" * 64)
 
@@ -1134,6 +1191,8 @@ def main() -> None:
     except KeyboardInterrupt:
         print("\nShutting down web server...")
     finally:
+        if mdns is not None:
+            mdns.stop()
         server.server_close()
         app.close()
 

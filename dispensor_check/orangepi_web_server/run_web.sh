@@ -6,7 +6,7 @@ cd "$SCRIPT_DIR"
 
 VENV_DIR="${VENV_DIR:-$SCRIPT_DIR/.venv}"
 
-if [ ! -x "$VENV_DIR/bin/python" ] || ! "$VENV_DIR/bin/python" -c "import serial" >/dev/null 2>&1; then
+if [ ! -x "$VENV_DIR/bin/python" ] || ! "$VENV_DIR/bin/python" -c "import serial, zeroconf" >/dev/null 2>&1; then
     echo "[INFO] .venv not ready, running setup_venv.sh first..."
     bash "$SCRIPT_DIR/setup_venv.sh"
 fi

@@ -5,9 +5,10 @@ Self-contained deployment folder for running the Dispenser Power & Ping web serv
 ## Contents
 
 - `web_server.py` — HTTP server & mobile web UI
+- `mdns_service.py` — mDNS (`.local`) advertiser (`dispenser.local`)
 - `dispenser_protocol.py` — RS-485 bus controller & `DEMO_SIMULATOR`
 - `relay_controller.py` — Arduino Uno/Nano Pin A5 relay controller
-- `requirements.txt` — Python dependencies (`pyserial>=3.5`)
+- `requirements.txt` — Python dependencies (`pyserial>=3.5`, `zeroconf>=0.131.0`)
 - `setup_venv.sh` — Creates `.venv/` and installs dependencies
 - `run_web.sh` — Auto-sets up `.venv/` if missing and launches `web_server.py`
 
@@ -50,6 +51,11 @@ chmod +x setup_venv.sh run_web.sh
   ```bash
   ./run_web.sh --demo
   ```
+- **Custom mDNS `.local` hostname (default `dispenser` -> `http://dispenser.local:8080`):**
+  ```bash
+  ./run_web.sh --mdns-name mybox
+  ```
+  (Use `--no-mdns` to disable mDNS advertising.)
 - **Custom HTTP port:**
   ```bash
   ./run_web.sh --http-port 8080
@@ -61,4 +67,4 @@ chmod +x setup_venv.sh run_web.sh
   python -u web_server.py
   ```
 
-Open `http://<ORANGEPI_IP>:8080` in your phone or PC browser on the same network.
+Open `http://dispenser.local:8080` (or `http://<ORANGEPI_IP>:8080`) in your phone or PC browser on the same network.

@@ -6,14 +6,29 @@ Uses in-memory serial and socket mocks so tests run reliably without hardware or
 import io
 import json
 import os
+import socket
+import struct
 import sys
 import unittest
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
 SRC_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "src"))
 if SRC_DIR not in sys.path:
     sys.path.insert(0, SRC_DIR)
 
+from mdns_service import (
+    DNS_CLASS_IN,
+    DNS_TYPE_A,
+    MDNSAdvertiser,
+    build_mdns_a_response,
+    decode_dns_name,
+    encode_dns_name,
+    format_mdns_url,
+    normalize_mdns_hostname,
+    parse_mdns_queries,
+    select_mdns_ipv4_addresses,
+)
 from relay_controller import RelayController
 from web_server import WebControlApp, make_handler
 
@@ -243,6 +258,98 @@ class TestWebServerAPI(unittest.TestCase):
         self.assertTrue(st["rs485"]["connected"])
         self.assertTrue(st["relay"]["connected"])
         self.assertIs(st["relay"]["power"], False)
+        self.assertEqual(st["mdns_url"], "")
+
+        self.app.mdns_url = "http://dispenser.local:8080"
+        status, body = self._request("/api/status")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["mdns_url"], "http://dispenser.local:8080")
+
+
+class TestMDNSService(unittest.TestCase):
+    def test_hostname_and_url_formatting(self):
+        self.assertEqual(normalize_mdns_hostname("dispenser"), "dispenser")
+        self.assertEqual(normalize_mdns_hostname("Dispenser.LOCAL."), "dispenser")
+        self.assertEqual(normalize_mdns_hostname("orange-pi-1.local"), "orange-pi-1")
+        self.assertEqual(format_mdns_url("dispenser", 8080), "http://dispenser.local:8080")
+        self.assertEqual(format_mdns_url("dispenser.local", 80), "http://dispenser.local")
+
+        for bad in ("", ".local", "-bad", "bad-", "bad_name", "a" * 64):
+            with self.assertRaises(ValueError):
+                normalize_mdns_hostname(bad)
+
+    def test_select_mdns_ipv4_addresses(self):
+        self.assertEqual(
+            select_mdns_ipv4_addresses("192.168.1.50", ["192.168.96.1", "192.168.1.2"], primary_ip="192.168.1.2"),
+            ["192.168.1.50"],
+        )
+        self.assertEqual(
+            select_mdns_ipv4_addresses("0.0.0.0", ["192.168.96.1", "192.168.1.2"], primary_ip="192.168.1.2"),
+            ["192.168.1.2"],
+        )
+        self.assertEqual(
+            select_mdns_ipv4_addresses("0.0.0.0", ["127.0.0.1", "169.254.1.2", "192.168.1.20"], primary_ip=None),
+            ["192.168.1.20"],
+        )
+
+    def test_dns_wire_query_and_a_response_roundtrip(self):
+        qname = encode_dns_name("dispenser.local")
+        query_pkt = struct.pack("!HHHHHH", 0x1234, 0x0100, 1, 0, 0, 0) + qname + struct.pack("!HH", DNS_TYPE_A, DNS_CLASS_IN | 0x8000)
+
+        tx_id, queries = parse_mdns_queries(query_pkt)
+        self.assertEqual(tx_id, 0x1234)
+        self.assertEqual(queries, [("dispenser.local", DNS_TYPE_A, DNS_CLASS_IN, True)])
+
+        resp_pkt = build_mdns_a_response("dispenser.local", ["192.168.1.42"], ttl=120, tx_id=tx_id)
+        r_tx, r_flags, qd, an, ns, ar = struct.unpack("!HHHHHH", resp_pkt[:12])
+        self.assertEqual((r_tx, r_flags, qd, an, ns, ar), (0x1234, 0x8400, 0, 1, 0, 0))
+        decoded_name, pos = decode_dns_name(resp_pkt, 12)
+        self.assertEqual(decoded_name, "dispenser.local")
+        rtype, rclass, ttl, rdlen = struct.unpack("!HHIH", resp_pkt[pos : pos + 10])
+        self.assertEqual((rtype, rclass, ttl, rdlen), (DNS_TYPE_A, DNS_CLASS_IN | 0x8000, 120, 4))
+        self.assertEqual(socket.inet_ntoa(resp_pkt[pos + 10 : pos + 14]), "192.168.1.42")
+
+    def test_mdns_advertiser_stdlib_fallback_and_zeroconf_mock(self):
+        # 1. Mocked zeroconf backend
+        fake_zc_instance = MagicMock()
+        fake_zc_cls = MagicMock(return_value=fake_zc_instance)
+        fake_service_info = MagicMock()
+        fake_module = SimpleNamespace(
+            IPVersion=SimpleNamespace(V4Only="V4Only"),
+            ServiceInfo=fake_service_info,
+            Zeroconf=fake_zc_cls,
+        )
+        with patch.dict(sys.modules, {"zeroconf": fake_module}):
+            adv = MDNSAdvertiser("dispenser", 8080, ["192.168.1.2"])
+            ok, backend = adv.start()
+            self.assertTrue(ok)
+            self.assertEqual(backend, "zeroconf")
+            self.assertEqual(adv.url, "http://dispenser.local:8080")
+            fake_zc_instance.register_service.assert_called_once()
+            adv.stop()
+            fake_zc_instance.unregister_service.assert_called_once()
+            fake_zc_instance.close.assert_called_once()
+
+        # 2. Stdlib fallback when zeroconf is absent
+        fake_sock = MagicMock()
+        fake_sock.recvfrom.side_effect = socket.timeout()
+        with patch.dict(sys.modules, {"zeroconf": None}), patch("mdns_service.socket.socket", return_value=fake_sock):
+            adv = MDNSAdvertiser("dispenser", 8080, ["192.168.1.2"])
+            ok, backend = adv.start()
+            self.assertTrue(ok)
+            self.assertEqual(backend, "stdlib")
+            fake_sock.bind.assert_called_once_with(("", 5353))
+            self.assertGreaterEqual(fake_sock.sendto.call_count, 1)
+            adv.stop()
+            fake_sock.close.assert_called()
+
+    def test_orangepi_files_match_src(self):
+        root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+        for fname in ("web_server.py", "mdns_service.py", "dispenser_protocol.py", "relay_controller.py"):
+            with open(os.path.join(root, "src", fname), "rb") as f1, open(
+                os.path.join(root, "orangepi_web_server", fname), "rb"
+            ) as f2:
+                self.assertEqual(f1.read(), f2.read(), f"{fname} differs between src/ and orangepi_web_server/")
 
 
 if __name__ == "__main__":
