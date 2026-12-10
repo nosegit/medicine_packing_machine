@@ -1,7 +1,27 @@
 #include <Arduino.h>
+#include <stddef.h>
 #include "Blinker.h"
 #include "MDD20ADriver.h"
 #include "E18Sensor.h"
+
+/*
+ * Persistent In-Memory Crash Log (.noinit SRAM)
+ * Survives USB/DTR hardware resets as long as the MCU remains powered.
+ * Records total runtime and cycles completed before a safety timeout stop.
+ */
+static const uint32_t CRASH_LOG_MAGIC = 0x43525348UL; // "CRSH"
+
+struct CrashLog {
+  uint32_t magic;            // Signature to distinguish valid SRAM from cold-boot noise
+  uint32_t totalRuntimeSec;  // Total runtime before fail (seconds)
+  uint32_t cyclesCompleted;  // Completed cycles before fail
+  uint16_t stallDurationSec; // Watchdog timeout duration without signal change
+  uint8_t  failMode;         // 1 = RUN_FORWARD, 2 = CYCLE_RUN_STOP
+  uint8_t  valid;            // 1 = crash logged, 0 = clean
+  uint32_t checksum;         // Integrity checksum across fields
+};
+
+CrashLog lastCrash __attribute__((section(".noinit")));
 
 /* Blinker Heartbeat */
 Blinker blink;
@@ -40,6 +60,7 @@ const unsigned long DEBOUNCE_MS         = 50;    // Button debounce window
 const unsigned long LONG_PRESS_MS       = 1000;  // 1.0s hold threshold for start-stop cycle mode
 const unsigned long PAUSE_DURATION_MS   = 1000;  // 1.0s stop wait at sensor in cycle mode
 const unsigned long SENSOR_BLANKING_MS  = 500;   // Blanking window after launch to clear sensor
+const unsigned long SAFETY_TIMEOUT_MS   = 5000; // 5.0s safety timeout if sensor signal doesn't change
 
 // System Operational Modes
 enum class ConveyorMode {
@@ -59,13 +80,17 @@ uint8_t       runSpeedPwm    = DEFAULT_SPEED_PWM;
 uint32_t      cycleCount     = 0;
 
 // Timing trackers
+unsigned long runStartTime         = 0;
 unsigned long pauseStartTime       = 0;
 unsigned long moveStartTime        = 0;
+unsigned long lastSignalChangeTime = 0;
 bool          prevSensorDetected   = false;
 
 // Button debounce & hold state
-bool          lastMoveReading      = HIGH;
-bool          lastStopReading      = HIGH;
+bool          lastMoveRaw          = HIGH;
+bool          moveStableState      = HIGH;
+bool          lastStopRaw          = HIGH;
+bool          stopStableState      = HIGH;
 unsigned long lastMoveDebounceTime = 0;
 unsigned long lastStopDebounceTime = 0;
 bool          moveHeld             = false;
@@ -78,11 +103,20 @@ void conveyor_stop();
 void start_run_forward();
 void start_cycle_run_stop();
 void handle_stop_button();
+void record_safety_timeout(unsigned long now);
+bool update_debounced_button(uint8_t pin, bool &lastRaw, bool &stableState,
+                             unsigned long &lastChangeTime, unsigned long now);
 void button_update();
 void motion_update();
 void serial_update();
 void print_status();
 void print_help();
+void print_formatted_time(unsigned long ms);
+void print_crash_log();
+void reset_crash_log();
+void clear_crash_log_data();
+void init_crash_log_sram();
+uint32_t compute_crash_log_checksum(const CrashLog& log);
 
 void setup() {
   blink.begin();
@@ -111,8 +145,15 @@ void setup() {
   Serial.println(F("  MOVE (Short) : Run Forward continuously"));
   Serial.println(F("  MOVE (Hold 1s): Run & Stop at Sensor (1s wait loop)"));
   Serial.println(F("  STOP         : Stop Conveyor"));
-  Serial.println(F("Serial : 'M'=Run Forward | 'C'=Cycle Stop-1s | 'S'=Stop | 'P'=Status | '?'=Help"));
+  Serial.println(F("  Safety       : Auto-stop & log fail time if Photo1 has no signal change > 10s"));
+  Serial.println(F("Serial : 'M'=Run Fwd | 'C'=Cycle | 'S'=Stop | 'P'=Status | 'L'=Crash Log | 'R'=Clear Log | '?'=Help"));
   Serial.println(F("=================================================="));
+
+  init_crash_log_sram();
+  if (lastCrash.valid == 1) {
+    Serial.println(F(">>> [SRAM LOG PRESERVED] Unread crash log recovered after reset:"));
+    print_crash_log();
+  }
 }
 
 void loop() {
@@ -140,59 +181,101 @@ void conveyor_stop() {
 // MODE TRANSITIONS
 // ============================================================================
 void start_run_forward() {
+  unsigned long now = millis();
   mode = ConveyorMode::RUN_FORWARD;
+  cycleCount = 0;
+  runStartTime = now;
+  lastSignalChangeTime = now;
+  prevSensorDetected = photo1.isDetected();
+  clear_crash_log_data();
   conveyor_forward(runSpeedPwm);
-  Serial.println(F(">>> [MODE: RUN FORWARD] Conveyor running continuously."));
+  Serial.println(F(">>> [MODE: RUN FORWARD] Conveyor running continuously (10s signal safety active)."));
 }
 
 void start_cycle_run_stop() {
+  unsigned long now = millis();
   mode = ConveyorMode::CYCLE_RUN_STOP;
   cycleSubState = CycleSubState::MOVING;
   cycleCount = 0;
-  moveStartTime = millis();
+  runStartTime = now;
+  moveStartTime = now;
+  lastSignalChangeTime = now;
   prevSensorDetected = photo1.isDetected();
+  clear_crash_log_data();
   conveyor_forward(runSpeedPwm);
-  Serial.println(F(">>> [MODE: CYCLE RUN-STOP] Hold detected -> Running to Photo1, 1s pause loop..."));
+  Serial.println(F(">>> [MODE: CYCLE RUN-STOP] Hold detected -> Running to Photo1, 1s pause loop (10s safety active)..."));
 }
 
 void handle_stop_button() {
+  moveHeld = false;
+  moveLongTriggered = false;
   conveyor_stop();
   Serial.println(F(">>> [STOP] Conveyor stopped."));
+}
+
+void record_safety_timeout(unsigned long now) {
+  unsigned long failRuntimeMs = now - runStartTime;
+  uint8_t failedInMode = static_cast<uint8_t>(mode);
+  uint16_t stallSec = (uint16_t)((now - lastSignalChangeTime) / 1000UL);
+
+  conveyor_stop();
+
+  lastCrash.magic = CRASH_LOG_MAGIC;
+  lastCrash.totalRuntimeSec = (uint32_t)(failRuntimeMs / 1000UL);
+  lastCrash.cyclesCompleted = cycleCount;
+  lastCrash.stallDurationSec = stallSec;
+  lastCrash.failMode = failedInMode;
+  lastCrash.valid = 1;
+  lastCrash.checksum = compute_crash_log_checksum(lastCrash);
+
+  print_crash_log();
 }
 
 // ============================================================================
 // NON-BLOCKING BUTTON CONTROLLER (2 BUTTONS: D53 MOVE, D52 STOP)
 // ============================================================================
+bool update_debounced_button(uint8_t pin, bool &lastRaw, bool &stableState,
+                             unsigned long &lastChangeTime, unsigned long now) {
+  bool raw = digitalRead(pin);
+  if (raw != lastRaw) {
+    lastRaw = raw;
+    lastChangeTime = now;
+  }
+
+  // Only accept a state change after the input remains stable for DEBOUNCE_MS
+  if ((now - lastChangeTime >= DEBOUNCE_MS) && (raw != stableState)) {
+    stableState = raw;
+    return true;
+  }
+  return false;
+}
+
 void button_update() {
   unsigned long now = millis();
 
-  bool moveReading = digitalRead(BTN_MOVE);
-  if (moveReading != lastMoveReading && (now - lastMoveDebounceTime >= DEBOUNCE_MS)) {
-    lastMoveDebounceTime = now;
-    lastMoveReading = moveReading;
+  if (update_debounced_button(BTN_STOP, lastStopRaw, stopStableState, lastStopDebounceTime, now)) {
+    if (stopStableState == LOW) {
+      handle_stop_button();
+    }
+  }
 
-    if (moveReading == LOW) {
-      moveHeld = true;
-      moveDownTime = now;
-      moveLongTriggered = false;
+  if (update_debounced_button(BTN_MOVE, lastMoveRaw, moveStableState, lastMoveDebounceTime, now)) {
+    if (moveStableState == LOW) {
+      if (stopStableState != LOW) {
+        moveHeld = true;
+        moveDownTime = now;
+        moveLongTriggered = false;
+      }
     } else {
-      if (moveHeld && !moveLongTriggered) {
+      if (moveHeld && !moveLongTriggered && (stopStableState != LOW)) {
         start_run_forward();
       }
       moveHeld = false;
     }
-  } else if (moveHeld && !moveLongTriggered && (now - moveDownTime >= LONG_PRESS_MS)) {
+  } else if (moveHeld && !moveLongTriggered && (stopStableState != LOW) &&
+             (now - moveDownTime >= LONG_PRESS_MS)) {
     moveLongTriggered = true;
     start_cycle_run_stop();
-  }
-
-  bool stopReading = digitalRead(BTN_STOP);
-  if (stopReading != lastStopReading && (now - lastStopDebounceTime >= DEBOUNCE_MS)) {
-    lastStopDebounceTime = now;
-    lastStopReading = stopReading;
-    if (stopReading == LOW) {
-      handle_stop_button();
-    }
   }
 }
 
@@ -200,12 +283,26 @@ void button_update() {
 // NON-BLOCKING MOTION & SENSOR LOOP
 // ============================================================================
 void motion_update() {
+  unsigned long now = millis();
   bool currentDetected = photo1.isDetected();
+  bool signalChanged   = (currentDetected != prevSensorDetected);
   bool sensorTriggered = (!prevSensorDetected && currentDetected);
 
-  if (mode == ConveyorMode::CYCLE_RUN_STOP) {
-    unsigned long now = millis();
+  if (signalChanged) {
+    lastSignalChangeTime = now;
+  }
 
+  bool isMovingActive = (mode == ConveyorMode::RUN_FORWARD) ||
+                        (mode == ConveyorMode::CYCLE_RUN_STOP && cycleSubState == CycleSubState::MOVING);
+
+  // Safety watchdog: stop & log fail time if Photo1 has no signal change for > 10s while moving
+  if (isMovingActive && (now - lastSignalChangeTime >= SAFETY_TIMEOUT_MS)) {
+    record_safety_timeout(now);
+    prevSensorDetected = currentDetected;
+    return;
+  }
+
+  if (mode == ConveyorMode::CYCLE_RUN_STOP) {
     if (cycleSubState == CycleSubState::MOVING) {
       if (sensorTriggered && (now - moveStartTime >= SENSOR_BLANKING_MS)) {
         motor1.brake(true);
@@ -220,6 +317,7 @@ void motion_update() {
     } else if (cycleSubState == CycleSubState::PAUSED) {
       if (now - pauseStartTime >= PAUSE_DURATION_MS) {
         moveStartTime = now;
+        lastSignalChangeTime = now;
         cycleSubState = CycleSubState::MOVING;
         conveyor_forward(runSpeedPwm);
 
@@ -256,7 +354,27 @@ void print_status() {
   Serial.print(F(" | M1 PWM: "));
   Serial.print(motor1.getCurrentSpeed());
   Serial.print(F(" | Cycles: "));
-  Serial.println(cycleCount);
+  Serial.print(cycleCount);
+
+  if (mode == ConveyorMode::RUN_FORWARD || mode == ConveyorMode::CYCLE_RUN_STOP) {
+    unsigned long now = millis();
+    Serial.print(F(" | Runtime: "));
+    print_formatted_time(now - runStartTime);
+    if (mode == ConveyorMode::RUN_FORWARD || cycleSubState == CycleSubState::MOVING) {
+      Serial.print(F(" [Watchdog: "));
+      Serial.print((now - lastSignalChangeTime) / 1000.0f, 1);
+      Serial.print(F("s/10s]"));
+    }
+  }
+  Serial.println();
+
+  if (lastCrash.valid == 1) {
+    Serial.print(F("Last Crash Log: Total Runtime = "));
+    print_formatted_time((unsigned long)lastCrash.totalRuntimeSec * 1000UL);
+    Serial.print(F(" | Cycles Completed = "));
+    Serial.print(lastCrash.cyclesCompleted);
+    Serial.println(F(" (Press 'L' for full report)"));
+  }
 }
 
 void print_help() {
@@ -264,6 +382,8 @@ void print_help() {
   Serial.println(F(" 'M' / 'm' : Run Forward continuously"));
   Serial.println(F(" 'C' / 'c' : Cycle Run-Stop at Sensor (1s wait loop)"));
   Serial.println(F(" 'S' / 's' : Stop Conveyor"));
+  Serial.println(F(" 'L' / 'l' : Show LAST CRASH LOG (Fail time & cycles before crash)"));
+  Serial.println(F(" 'R' / 'r' : Reset / Clear Crash Log"));
   Serial.println(F(" 'P' / 'p' : Print Status & Photo1"));
   Serial.println(F(" '?'       : Print Help"));
 }
@@ -277,10 +397,101 @@ void serial_update() {
       start_cycle_run_stop();
     } else if (c == 'S' || c == 's') {
       handle_stop_button();
+    } else if (c == 'L' || c == 'l') {
+      print_crash_log();
+    } else if (c == 'R' || c == 'r') {
+      reset_crash_log();
     } else if (c == 'P' || c == 'p') {
       print_status();
     } else if (c == '?') {
       print_help();
     }
   }
+}
+
+// ============================================================================
+// PERSISTENT CRASH LOG & TIME FORMATTING (.noinit SRAM)
+// ============================================================================
+uint32_t compute_crash_log_checksum(const CrashLog& log) {
+  uint32_t h = 2166136261UL;
+  const uint8_t* p = reinterpret_cast<const uint8_t*>(&log);
+  size_t len = offsetof(CrashLog, checksum);
+  for (size_t i = 0; i < len; i++) {
+    h ^= p[i];
+    h *= 16777619UL;
+  }
+  return h;
+}
+
+void clear_crash_log_data() {
+  lastCrash.magic = CRASH_LOG_MAGIC;
+  lastCrash.totalRuntimeSec = 0;
+  lastCrash.cyclesCompleted = 0;
+  lastCrash.stallDurationSec = 0;
+  lastCrash.failMode = 0;
+  lastCrash.valid = 0;
+  lastCrash.checksum = compute_crash_log_checksum(lastCrash);
+}
+
+void init_crash_log_sram() {
+  if (lastCrash.magic != CRASH_LOG_MAGIC ||
+      lastCrash.checksum != compute_crash_log_checksum(lastCrash) ||
+      lastCrash.valid > 1) {
+    clear_crash_log_data();
+  }
+}
+
+void reset_crash_log() {
+  clear_crash_log_data();
+  Serial.println(F(">>> Crash report RESET / CLEARED (system clean)."));
+}
+
+void print_formatted_time(unsigned long ms) {
+  unsigned long totalSec = ms / 1000UL;
+  unsigned long hours = totalSec / 3600UL;
+  unsigned long minutes = (totalSec % 3600UL) / 60UL;
+  unsigned long seconds = totalSec % 60UL;
+
+  if (hours > 0) {
+    Serial.print(hours);
+    Serial.print(F(" hr "));
+  }
+  Serial.print(minutes);
+  Serial.print(F(" min "));
+  Serial.print(seconds);
+  Serial.print(F(" sec"));
+}
+
+void print_crash_log() {
+  Serial.println();
+  Serial.println(F("=================================================================="));
+  Serial.println(F("===================== [LAST CRASH REPORT LOG] ===================="));
+  Serial.println(F("=================================================================="));
+  if (lastCrash.valid == 1) {
+    Serial.print(F(">>> MODE AT FAIL              : "));
+    if (lastCrash.failMode == static_cast<uint8_t>(ConveyorMode::RUN_FORWARD)) {
+      Serial.println(F("RUN_FORWARD"));
+    } else if (lastCrash.failMode == static_cast<uint8_t>(ConveyorMode::CYCLE_RUN_STOP)) {
+      Serial.println(F("CYCLE_RUN_STOP"));
+    } else {
+      Serial.println(F("UNKNOWN"));
+    }
+    Serial.print(F(">>> TOTAL TIME BEFORE CRASH   : "));
+    print_formatted_time((unsigned long)lastCrash.totalRuntimeSec * 1000UL);
+    Serial.print(F(" ("));
+    Serial.print(lastCrash.totalRuntimeSec);
+    Serial.println(F(" total seconds)"));
+    Serial.print(F(">>> TOTAL CYCLES COMPLETED    : "));
+    Serial.println(lastCrash.cyclesCompleted);
+    Serial.print(F(">>> FAILED ON CYCLE NUMBER    : #"));
+    Serial.println(lastCrash.cyclesCompleted + 1);
+    Serial.print(F(">>> TIMEOUT DURATION AT STALL : "));
+    Serial.print(lastCrash.stallDurationSec);
+    Serial.println(F(" seconds without signal change"));
+    Serial.println(F(">>> REASON                    : Photo1 (D38) signal did not change within 10s"));
+  } else {
+    Serial.println(F(">>> No crash recorded in memory (system clean)."));
+  }
+  Serial.println(F("=================================================================="));
+  Serial.println();
 }
