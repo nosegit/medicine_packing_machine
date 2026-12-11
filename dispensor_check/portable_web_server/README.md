@@ -1,6 +1,6 @@
-# Dispenser Mobile Web Server (Orange Pi Zero 2)
+# Dispenser Mobile Web Server (linux PC)
 
-Self-contained deployment folder for running the Dispenser Power & Ping web server on an **Orange Pi Zero 2** (Armbian / Debian / Ubuntu) using a standard Python virtual environment (`venv`) — no Conda required.
+Self-contained deployment folder for running the Dispenser Power & Ping web server on an **linux Device** (Armbian / Debian / Ubuntu) using a standard Python virtual environment (`venv`) — no Conda required.
 
 ## Contents
 
@@ -12,7 +12,7 @@ Self-contained deployment folder for running the Dispenser Power & Ping web serv
 - `setup_venv.sh` — Creates `.venv/` and installs dependencies
 - `run_web.sh` — Auto-sets up `.venv/` if missing and launches `web_server.py`
 
-## 1. Copy Folder to Orange Pi Zero 2
+## 1. Copy Folder to linux Device
 
 From your Windows PC (PowerShell / terminal):
 
@@ -67,4 +67,4 @@ chmod +x setup_venv.sh run_web.sh
   python -u web_server.py
   ```
 
-Open `http://dispenser.local:8080` (or `http://<ORANGEPI_IP>:8080`) in your phone or PC browser on the same network.
+Open `http://dispenser.local:8080` (or `http://<UNIQUE_NAME_IP>:8080`) in your phone or PC browser on the same network.
