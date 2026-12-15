@@ -168,7 +168,7 @@ class RS485BusController:
                 try:
                     bid = int(stripped.split("_")[1])
                     self._sim_attempts[bid] = self._sim_attempts.get(bid, 0) + 1
-                    if 1 <= bid <= 88 or bid == 99:
+                    if 1 <= bid <= 88 or bid in (99, 696):
                         if bid == 7 and self._sim_attempts[bid] == 1:
                             pass  # drop first attempt for board 7
                         else:
@@ -271,6 +271,13 @@ class RS485BusController:
             # Short yield so write finishes leaving buffer without blocking incoming reply
             time.sleep(0.002)
 
+    @staticmethod
+    def _format_raw_rx(buf: bytes) -> str:
+        """Format raw received bytes with both decoded text and hex for debugging."""
+        raw_text = buf.decode("utf-8", errors="replace").strip()
+        hex_str = buf.hex(" ")
+        return f"{raw_text!r} ({len(buf)}B, hex: {hex_str})"
+
     def query(
         self,
         cmd: str,
@@ -289,6 +296,7 @@ class RS485BusController:
             return False, "Not connected", 0
 
         cur_timeout = timeout if timeout is not None else self.timeout
+        last_failure_detail = ""
 
         for attempt in range(1, retries + 1):
             if stop_event and stop_event.is_set():
@@ -316,14 +324,17 @@ class RS485BusController:
                         self.log(f"<- {resp}", "RX")
                         return True, resp, attempt
                     else:
+                        self.log(
+                            f"<- [No reply / Timeout for '{cmd}' | attempt {attempt}/{retries}]: 0B in {cur_timeout:.2f}s",
+                            "WARN",
+                        )
+                        last_failure_detail = f"Timeout (0 bytes in {cur_timeout:.2f}s)"
                         continue  # Timeout in simulation
 
                 # Real hardware non-blocking read loop with deadline
                 start_t = time.perf_counter()
                 deadline = start_t + cur_timeout
                 buf = bytearray()
-                matched = False
-                matched_line = ""
 
                 while time.perf_counter() < deadline:
                     if stop_event and stop_event.is_set():
@@ -342,7 +353,6 @@ class RS485BusController:
                                     # Wait for the trailing newline delimiter so we don't cut off the version mid-packet
                                     trailing = text[m.end():]
                                     if "\n" in trailing or "\r" in trailing or (time.perf_counter() - start_t) > 0.2:
-                                        matched = True
                                         clean_text = text.strip()
                                         matched_lines = [l.strip() for l in clean_text.splitlines() if re.search(expected_pattern, l, re.IGNORECASE)]
                                         log_line = matched_lines[0] if matched_lines else (clean_text.splitlines() or [""])[0]
@@ -356,18 +366,28 @@ class RS485BusController:
 
                     time.sleep(0.01)  # 10ms poll interval
 
-                # Check if we received text, distinguishing protocol replies from floating bus noise (R~gb...)
+                # Log exact reason for attempt failure: received unparseable/unexpected bytes vs 0 bytes
                 if buf:
-                    raw_text = buf.decode("utf-8", errors="replace").strip()
-                    # Only log as unexpected response if it contains actual protocol tokens
-                    if any(tok in raw_text.upper() for tok in ("ONLINE", "ACK", "STATUS", "RESET", "VERSION", "ID_", "MISMATCH", "ERROR")):
-                        self.log(f"<- [Unexpected response]: {raw_text}", "WARN")
+                    formatted = self._format_raw_rx(bytes(buf))
+                    expected_desc = f"/{expected_pattern}/" if expected_pattern else "newline-terminated reply"
+                    self.log(
+                        f"<- [Decode fail for '{cmd}' | attempt {attempt}/{retries}]: got {formatted}, expected {expected_desc}",
+                        "WARN",
+                    )
+                    last_failure_detail = f"Decode fail: {formatted}"
+                else:
+                    self.log(
+                        f"<- [No reply / Timeout for '{cmd}' | attempt {attempt}/{retries}]: 0B in {cur_timeout:.2f}s",
+                        "WARN",
+                    )
+                    if not last_failure_detail:
+                        last_failure_detail = f"Timeout (0 bytes in {cur_timeout:.2f}s)"
 
             except serial.SerialException as e:
                 self.log(f"Serial Error: {e}", "ERROR")
                 return False, f"Serial Error: {e}", attempt
 
-        return False, "Timeout", retries
+        return False, last_failure_detail or "Timeout", retries
 
     def ping_board(
         self,

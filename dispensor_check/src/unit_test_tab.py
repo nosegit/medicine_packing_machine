@@ -1,8 +1,8 @@
 """
 Unit Test Tab (Tab 6) for ESP32-C3 Dispenser Board QC
 Flow:
-  1.   Flash board via USB with binFile patched to HARD_ID = 99
-  2.1  Ping with ID == 99 (PING_99)
+  1.   Flash board via USB with binFile patched to HARD_ID = 696
+  2.1  Ping with ID == 696 (PING_696)
   2.2  LED cycle test across every color (operator hand-mark PASS / FAIL)
   2.3  Dispenser check for 5 pills (operator hand-check PASS / FAIL)
   2.4  Soft / Pin ID check (ID read from pins == Hardware ID, hand-mark PASS / FAIL)
@@ -34,8 +34,8 @@ from firmware_flasher import (
 REQUIRED_STEPS = ("flash", "ping", "led", "dispense", "soft_id")
 
 STEP_LABELS = {
-    "flash": "1. USB Flash (ID=99)",
-    "ping": "2.1 Ping (ID=99)",
+    "flash": "1. USB Flash (ID=696)",
+    "ping": "2.1 Ping (ID=696)",
     "led": "2.2 LED Cycle",
     "dispense": "2.3 Dispense 5 Pills",
     "soft_id": "2.4 Soft/Pin ID Check",
@@ -191,6 +191,7 @@ class UnitTestTab(ttk.Frame):
         self._build_step22_led_card(self.scroll_body)
         self._build_step23_dispense_card(self.scroll_body)
         self._build_step24_soft_id_card(self.scroll_body)
+        self._build_custom_flash_card(self.scroll_body)
 
         # Bottom split: Tested Boards History & Unit Test Console Log
         bottom_pane = ttk.PanedWindow(top_split, orient=tk.HORIZONTAL)
@@ -220,8 +221,8 @@ class UnitTestTab(ttk.Frame):
         self.usb_baud_combo.pack(side=tk.LEFT, padx=(0, 10))
 
         ttk.Label(row1, text="Patch Test ID:").pack(side=tk.LEFT, padx=(0, 4))
-        self.spn_test_id = ttk.Spinbox(row1, from_=1, to=255, width=5)
-        self.spn_test_id.set(99)
+        self.spn_test_id = ttk.Spinbox(row1, from_=1, to=4095, width=5)
+        self.spn_test_id.set(696)
         self.spn_test_id.pack(side=tk.LEFT, padx=(0, 10))
 
         ttk.Label(row1, text="Unit Label:").pack(side=tk.LEFT, padx=(0, 4))
@@ -232,6 +233,11 @@ class UnitTestTab(ttk.Frame):
         self.chk_auto_ping = tk.BooleanVar(value=True)
         ttk.Checkbutton(
             row1, text="Auto-Ping after Flash", variable=self.chk_auto_ping
+        ).pack(side=tk.LEFT, padx=4)
+
+        self.chk_auto_advance = tk.BooleanVar(value=True)
+        ttk.Checkbutton(
+            row1, text="Auto-Start Next Step", variable=self.chk_auto_advance
         ).pack(side=tk.LEFT, padx=4)
 
         row2 = ttk.Frame(cfg)
@@ -301,14 +307,14 @@ class UnitTestTab(ttk.Frame):
     def _build_step1_flash_card(self, parent: ttk.Frame):
         card = ttk.LabelFrame(
             parent,
-            text=" Step 1: Flash Board via USB (Patch HARD_ID = 99 | QT Py ESP32-C3 | CDC Disabled | 160MHz | Debug None) ",
+            text=" Step 1: Flash Board via USB (Patch HARD_ID = 696 | QT Py ESP32-C3 | CDC Disabled | 160MHz | Debug None) ",
             padding=6,
         )
         card.pack(fill=tk.X, pady=3)
         hdr = self._make_step_header(card, "flash")
 
         self.btn_flash = ttk.Button(
-            hdr, text="⚡ Flash via USB (ID=99)", style="Accent.TButton", command=self.run_step_flash
+            hdr, text="⚡ Flash via USB (ID=696)", style="Accent.TButton", command=self.run_step_flash
         )
         self.btn_flash.pack(side=tk.LEFT, padx=(0, 6))
 
@@ -317,20 +323,20 @@ class UnitTestTab(ttk.Frame):
         )
         self.btn_stop_flash.pack(side=tk.LEFT, padx=(0, 10))
 
-        self.lbl_flash_detail = ttk.Label(hdr, text="Ready to flash firmware patched to ID 99.", font=("Segoe UI", 9))
+        self.lbl_flash_detail = ttk.Label(hdr, text="Ready to flash firmware patched to ID 696.", font=("Segoe UI", 9))
         self.lbl_flash_detail.pack(side=tk.LEFT, fill=tk.X, expand=True)
 
     def _build_step21_ping_card(self, parent: ttk.Frame):
-        card = ttk.LabelFrame(parent, text=" Step 2.1: Ping Test (ID == 99 over RS-485) ", padding=6)
+        card = ttk.LabelFrame(parent, text=" Step 2.1: Ping Test (ID == 696 over RS-485) ", padding=6)
         card.pack(fill=tk.X, pady=3)
         hdr = self._make_step_header(card, "ping")
 
         self.btn_ping = ttk.Button(
-            hdr, text="📡 Run Ping (ID=99)", style="Accent.TButton", command=self.run_step_ping
+            hdr, text="📡 Run Ping (ID=696)", style="Accent.TButton", command=self.run_step_ping
         )
         self.btn_ping.pack(side=tk.LEFT, padx=(0, 10))
 
-        self.lbl_ping_detail = ttk.Label(hdr, text="Waiting to ping ID 99...", font=("Segoe UI", 9))
+        self.lbl_ping_detail = ttk.Label(hdr, text="Waiting to ping ID 696...", font=("Segoe UI", 9))
         self.lbl_ping_detail.pack(side=tk.LEFT, fill=tk.X, expand=True)
 
     def _build_step22_led_card(self, parent: ttk.Frame):
@@ -458,6 +464,36 @@ class UnitTestTab(ttk.Frame):
         )
         self.lbl_soft_id_detail.pack(side=tk.LEFT, fill=tk.X, expand=True)
 
+    def _build_custom_flash_card(self, parent: ttk.Frame):
+        card = ttk.LabelFrame(
+            parent,
+            text=" Flash Custom ID (Manual — Input ID & Flash Yourself, No Auto-Test) ",
+            padding=6,
+        )
+        card.pack(fill=tk.X, pady=3)
+        hdr = ttk.Frame(card)
+        hdr.pack(fill=tk.X)
+
+        ttk.Label(hdr, text="Custom ID:").pack(side=tk.LEFT, padx=(0, 4))
+        self.spn_custom_id = ttk.Spinbox(hdr, from_=1, to=4095, width=6)
+        self.spn_custom_id.set(1)
+        self.spn_custom_id.pack(side=tk.LEFT, padx=(0, 8))
+
+        self.btn_flash_custom = ttk.Button(
+            hdr, text="⚡ Flash Custom ID", style="Accent.TButton", command=self.run_custom_flash
+        )
+        self.btn_flash_custom.pack(side=tk.LEFT, padx=(0, 6))
+
+        self.btn_stop_custom_flash = ttk.Button(
+            hdr, text="⏹ Stop", width=7, state=tk.DISABLED, command=self.stop_flash
+        )
+        self.btn_stop_custom_flash.pack(side=tk.LEFT, padx=(0, 10))
+
+        self.lbl_custom_flash_detail = ttk.Label(
+            hdr, text="Enter a custom ID and click Flash Custom ID to program the board.", font=("Segoe UI", 9)
+        )
+        self.lbl_custom_flash_detail.pack(side=tk.LEFT, fill=tk.X, expand=True)
+
     def _build_history_panel(self, parent: ttk.PanedWindow):
         hist_frame = ttk.LabelFrame(parent, text=" 📋 Tested Boards History ", padding=4)
         parent.add(hist_frame, weight=3)
@@ -495,13 +531,16 @@ class UnitTestTab(ttk.Frame):
         sb.pack(side=tk.RIGHT, fill=tk.Y)
 
     def _build_console_panel(self, parent: ttk.PanedWindow):
-        con_frame = ttk.LabelFrame(parent, text=" 🖥 Unit Test Output ", padding=4)
+        con_frame = ttk.LabelFrame(parent, text=" 🖥 Unit Test Output & Serial Log ", padding=4)
         parent.add(con_frame, weight=2)
 
         bar = ttk.Frame(con_frame)
         bar.pack(fill=tk.X, pady=(0, 3))
-        ttk.Label(bar, text="Flash & Step Log:", font=("Segoe UI", 8)).pack(side=tk.LEFT)
+        ttk.Label(bar, text="Flash, Step & Serial Log:", font=("Segoe UI", 8)).pack(side=tk.LEFT)
+        self.chk_ut_serial_log = tk.BooleanVar(value=True)
+        ttk.Checkbutton(bar, text="Show Serial TX/RX", variable=self.chk_ut_serial_log).pack(side=tk.LEFT, padx=(10, 0))
         ttk.Button(bar, text="Clear", width=6, command=lambda: self.txt_ut_log.delete("1.0", tk.END)).pack(side=tk.RIGHT)
+        ttk.Button(bar, text="Save...", width=7, command=self._save_ut_log).pack(side=tk.RIGHT, padx=(0, 4))
 
         self.txt_ut_log = tk.Text(
             con_frame,
@@ -519,11 +558,28 @@ class UnitTestTab(ttk.Frame):
 
         self.txt_ut_log.tag_configure("TIME", foreground="#888888")
         self.txt_ut_log.tag_configure("TX", foreground="#4fc1ff")
+        self.txt_ut_log.tag_configure("RX", foreground="#dcdcaa")
+        self.txt_ut_log.tag_configure("RETRY", foreground="#ce9178")
         self.txt_ut_log.tag_configure("PASS", foreground="#4ec9b0", font=("Consolas", 8, "bold"))
         self.txt_ut_log.tag_configure("FAIL", foreground="#f44747", font=("Consolas", 8, "bold"))
         self.txt_ut_log.tag_configure("INFO", foreground="#9cdcfe")
         self.txt_ut_log.tag_configure("WARN", foreground="#d7ba7d")
         self.txt_ut_log.tag_configure("ERROR", foreground="#f44747")
+
+    def _save_ut_log(self):
+        content = self.txt_ut_log.get("1.0", tk.END).strip()
+        if not content:
+            return
+        filepath = filedialog.asksaveasfilename(
+            initialfile="unit_test_serial.log",
+            defaultextension=".log",
+            filetypes=[("Log files", "*.log"), ("All files", "*.*")],
+            title="Save Unit Test & Serial Log",
+        )
+        if filepath:
+            with open(filepath, "w", encoding="utf-8") as f:
+                f.write(content + "\n")
+            messagebox.showinfo("Saved", f"Log saved to:\n{filepath}")
 
     # ── Helpers & State Management ───────────────────────────────────────────
 
@@ -531,7 +587,7 @@ class UnitTestTab(ttk.Frame):
         try:
             return int(self.spn_test_id.get())
         except ValueError:
-            return 99
+            return 696
 
     def _refresh_usb_ports(self):
         ports = serial.tools.list_ports.comports()
@@ -603,6 +659,11 @@ class UnitTestTab(ttk.Frame):
         self.ui_queue.put(("ut_log", ts, level, msg))
         self.bus.log(f"[UnitTest] {msg}", level)
 
+    def append_bus_log(self, ts: str, level: str, msg: str):
+        """Mirror RS-485 bus serial logs (TX/RX/WARN/RETRY) into the Unit Test log panel."""
+        if getattr(self, "chk_ut_serial_log", None) and self.chk_ut_serial_log.get():
+            self.ui_queue.put(("ut_log", ts, level, msg))
+
     def _ensure_rs485_connected(self) -> bool:
         if not self.bus.is_connected():
             messagebox.showwarning(
@@ -616,15 +677,14 @@ class UnitTestTab(ttk.Frame):
         if self.status_callback:
             self.status_callback(text)
 
-    # ── Step 1: USB Flash (ID=99) ────────────────────────────────────────────
+    # ── Step 1: USB Flash (ID=696) ───────────────────────────────────────────
 
-    def run_step_flash(self):
-        if self._flash_active:
-            return
+    def _resolve_usb_flash_params(self) -> Optional[Tuple[str, str, int]]:
+        """Validate USB flash port, check RS-485 conflict, and return (usb_port, bin_dir, baud)."""
         selected = self.usb_port_combo.get()
         if not selected:
             messagebox.showwarning("No USB Port", "Please select the USB Flash COM port first.")
-            return
+            return None
         usb_port = selected.split(" - ")[0].strip()
 
         if self.bus.is_connected() and self.bus.port == usb_port and not usb_port.startswith("DEMO"):
@@ -633,19 +693,30 @@ class UnitTestTab(ttk.Frame):
                 f"USB Flash port {usb_port} is currently open as the RS-485 Bus port.\n"
                 "Select the ESP32-C3 USB-C port, or disconnect the RS-485 port first.",
             )
-            return
+            return None
 
         bin_dir = self.ent_bin_dir.get().strip()
         try:
             baud = int(self.usb_baud_combo.get())
         except ValueError:
             baud = 921600
+        return usb_port, bin_dir, baud
+
+    def run_step_flash(self):
+        if self._flash_active:
+            return
+        params = self._resolve_usb_flash_params()
+        if not params:
+            return
+        usb_port, bin_dir, baud = params
         test_id = self._get_test_id()
 
         self._flash_active = True
         self.flash_stop_event.clear()
         self.any_stop_event.clear()
         self.btn_flash.configure(state=tk.DISABLED)
+        if hasattr(self, "btn_flash_custom"):
+            self.btn_flash_custom.configure(state=tk.DISABLED)
         self.btn_stop_flash.configure(state=tk.NORMAL)
         self._set_step_state("flash", "RUNNING", f"Patching bin to ID={test_id} and flashing {usb_port}...")
         self._set_status(f"Unit Test Step 1: Flashing {usb_port} with ID={test_id}...")
@@ -672,7 +743,8 @@ class UnitTestTab(ttk.Frame):
 
                 # Wait for ESP32-C3 boot (bootloader + ledSelfTest 700ms + mux read + mismatch delay 2.0s) and auto-ping
                 if self.chk_auto_ping.get() and self.bus.is_connected() and not self.flash_stop_event.is_set():
-                    self.ui_queue.put(("ut_log", datetime.now().strftime("%H:%M:%S.%f")[:-3], "INFO", "Waiting for board boot & auto-pinging ID 99 (up to 7.5s)..."))
+                    self.ui_queue.put(("step_result", "ping", "RUNNING", f"Waiting for boot & auto-pinging ID {test_id}..."))
+                    self.ui_queue.put(("ut_log", datetime.now().strftime("%H:%M:%S.%f")[:-3], "INFO", f"Waiting for board boot & auto-pinging ID {test_id} (up to 7.5s)..."))
                     boot_t0 = time.time()
                     boot_ok = False
                     time.sleep(1.2)  # brief settle while bootloader / ROM initializes
@@ -684,6 +756,8 @@ class UnitTestTab(ttk.Frame):
                             detail = f"{res.raw_response} ({res.response_time_ms:.1f}ms, ver={res.version})"
                             self.ui_queue.put(("step_result", "ping", "PASS", detail))
                             self._log(f"Step 2.1 PASS (Auto-Ping): {detail}", "PASS")
+                            if not self.flash_stop_event.is_set() and not self.any_stop_event.is_set():
+                                self.ui_queue.put(("auto_next_step", "led"))
                             break
                         time.sleep(0.3)
 
@@ -699,12 +773,70 @@ class UnitTestTab(ttk.Frame):
         self.flash_stop_event.set()
         self._log("Stopping USB flash...", "WARN")
 
-    # ── Step 2.1: Ping ID == 99 ──────────────────────────────────────────────
+    def run_custom_flash(self):
+        """Flash a user-entered custom ID via USB without triggering auto-ping or unit test steps."""
+        if self._flash_active:
+            return
+        try:
+            custom_id = int(self.spn_custom_id.get().strip())
+        except ValueError:
+            messagebox.showwarning("Invalid Custom ID", "Please enter a valid integer ID (1–4095).")
+            return
+        if not (1 <= custom_id <= 4095):
+            messagebox.showwarning("Invalid Custom ID", "Custom ID must be between 1 and 4095.")
+            return
+
+        params = self._resolve_usb_flash_params()
+        if not params:
+            return
+        usb_port, bin_dir, baud = params
+
+        self._flash_active = True
+        self.flash_stop_event.clear()
+        self.btn_flash.configure(state=tk.DISABLED)
+        self.btn_flash_custom.configure(state=tk.DISABLED)
+        self.btn_stop_flash.configure(state=tk.NORMAL)
+        self.btn_stop_custom_flash.configure(state=tk.NORMAL)
+        self.lbl_custom_flash_detail.configure(
+            text=f"Patching bin to Custom ID={custom_id} and flashing {usb_port}..."
+        )
+        self._set_status(f"Flashing {usb_port} with Custom ID={custom_id}...")
+        self._log(f"Manual Custom Flash started: ID={custom_id} on {usb_port}", "INFO")
+
+        def _worker():
+            def _flash_log(line: str, lvl: str):
+                self.ui_queue.put(("ut_log", datetime.now().strftime("%H:%M:%S.%f")[:-3], lvl, line))
+                if "Writing at" in line:
+                    self.ui_queue.put(("custom_flash_detail", line))
+
+            res = flash_board_with_patched_id(
+                port=usb_port,
+                bin_dir=bin_dir,
+                target_id=custom_id,
+                baud=baud,
+                log_callback=_flash_log,
+                stop_event=self.flash_stop_event,
+            )
+
+            if res.success:
+                mac_txt = f" | MAC: {res.mac_address}" if res.mac_address else ""
+                detail = f"✔ Flashed Custom ID={custom_id} (was {res.previous_id}) in {res.elapsed_s:.1f}s{mac_txt}"
+                self._log(f"Custom Flash PASS: {detail}", "PASS")
+                self.ui_queue.put(("custom_flash_done", True, detail, res.mac_address))
+            else:
+                detail = f"✘ Custom Flash failed: {res.error_msg}"
+                self._log(detail, "FAIL")
+                self.ui_queue.put(("custom_flash_done", False, detail, res.mac_address))
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    # ── Step 2.1: Ping ID == 696 ─────────────────────────────────────────────
 
     def run_step_ping(self):
         if not self._ensure_rs485_connected():
             return
         test_id = self._get_test_id()
+        self.any_stop_event.clear()
         self._set_step_state("ping", "RUNNING", f"Sending PING_{test_id}...")
         self._set_status(f"Unit Test Step 2.1: Pinging ID {test_id}...")
 
@@ -721,6 +853,8 @@ class UnitTestTab(ttk.Frame):
                 detail = f"{res.raw_response} ({res.response_time_ms:.1f}ms, ver={res.version})"
                 self.ui_queue.put(("step_result", "ping", "PASS", detail))
                 self._log(f"Step 2.1 PASS: {detail}", "PASS")
+                if not self.any_stop_event.is_set():
+                    self.ui_queue.put(("auto_next_step", "led"))
             else:
                 detail = f"No response from ID {test_id} ({res.error_msg})"
                 self.ui_queue.put(("step_result", "ping", "FAIL", detail))
@@ -752,6 +886,7 @@ class UnitTestTab(ttk.Frame):
         def _worker():
             ack_ok = 0
             total_colors = len(LED_CYCLE_COLORS)
+            completed_cycle = False
             try:
                 for idx, (col_name, hex_bg) in enumerate(LED_CYCLE_COLORS, start=1):
                     if self.led_stop_event.is_set() or self.any_stop_event.is_set():
@@ -769,7 +904,8 @@ class UnitTestTab(ttk.Frame):
                             break
                         time.sleep(0.05)
 
-                if not self.led_stop_event.is_set() and not self.any_stop_event.is_set():
+                completed_cycle = not self.led_stop_event.is_set() and not self.any_stop_event.is_set()
+                if completed_cycle:
                     with self.bus_lock:
                         self.bus.set_led(test_id, "NORMAL")
                     self.ui_queue.put(("led_color_ui", "NORMAL", "#e0e0e0", f"Cycle done ({ack_ok}/{total_colors} ACKs). Hand-mark PASS or FAIL."))
@@ -778,7 +914,7 @@ class UnitTestTab(ttk.Frame):
                         self.bus.set_led(test_id, "NORMAL")
                     self.ui_queue.put(("led_color_ui", "STOPPED", "#e0e0e0", "Cycle stopped. Hand-mark PASS or FAIL."))
             finally:
-                self.ui_queue.put(("led_cycle_finished", None))
+                self.ui_queue.put(("led_cycle_finished", completed_cycle))
 
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -834,6 +970,7 @@ class UnitTestTab(ttk.Frame):
 
         def _worker():
             t0 = time.perf_counter()
+            dispense_passed = False
             try:
                 if trigger:
                     with self.bus_lock:
@@ -859,6 +996,7 @@ class UnitTestTab(ttk.Frame):
                         msg = f"✔ Auto-Passed: {raw_resp} in {elapsed:.1f}s (Target {qty} pills)."
                         self._log(f"Step 2.3 AUTO-PASSED: {raw_resp} ({elapsed:.1f}s)", "PASS")
                         self.ui_queue.put(("step_result", "dispense", "PASS", msg))
+                        dispense_passed = True
                         break
                     elif state_type == "ERROR":
                         with self.bus_lock:
@@ -870,7 +1008,8 @@ class UnitTestTab(ttk.Frame):
                     elif state_type == "BUSY":
                         self.ui_queue.put(("step_detail", "dispense", f"⏳ {raw_resp} ({elapsed:.1f}s) — Polling status every 1s..."))
                     else:
-                        self.ui_queue.put(("step_detail", "dispense", f"⏳ Status: {raw_resp} ({elapsed:.1f}s) — Polling every 1s..."))
+                        self._log(f"STATUS_D{test_id} -> {state_type}: {raw_resp} ({elapsed:.1f}s)", "WARN")
+                        self.ui_queue.put(("step_detail", "dispense", f"⏳ Status ({state_type}): {raw_resp} ({elapsed:.1f}s) — Polling every 1s..."))
 
                     # Wait 1.0 second between status checks
                     for _ in range(10):
@@ -878,7 +1017,7 @@ class UnitTestTab(ttk.Frame):
                             break
                         time.sleep(0.1)
             finally:
-                self.ui_queue.put(("dispense_finished", None))
+                self.ui_queue.put(("dispense_finished", dispense_passed))
 
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -1055,9 +1194,10 @@ class UnitTestTab(ttk.Frame):
         self.ent_unit_label.delete(0, tk.END)
         self.ent_unit_label.insert(0, f"Unit-{self.unit_counter:03d}")
 
+        test_id = self._get_test_id()
         defaults = {
-            "flash": "Ready to flash firmware patched to ID 99.",
-            "ping": "Waiting to ping ID 99...",
+            "flash": f"Ready to flash firmware patched to ID {test_id}.",
+            "ping": f"Waiting to ping ID {test_id}...",
             "led": "Cycle all colors & visually verify LED.",
             "dispense": "Trigger dispense & spam poll status every 1s (Auto-Pass on DONE).",
             "soft_id": "Spam reading pin ID every 1s (Auto-Pass when Pin ID == Hardware ID).",
@@ -1115,7 +1255,7 @@ class UnitTestTab(ttk.Frame):
 
             if msg_type == "ut_log":
                 ts, level, msg = args
-                tag = level.upper() if level.upper() in ("TX", "PASS", "FAIL", "INFO", "WARN", "ERROR") else "INFO"
+                tag = level.upper() if level.upper() in ("TX", "RX", "RETRY", "PASS", "FAIL", "INFO", "WARN", "ERROR") else "INFO"
                 self.txt_ut_log.insert(tk.END, f"[{ts}] ", "TIME")
                 self.txt_ut_log.insert(tk.END, f"[{level:<5}] {msg}\n", tag)
                 self.txt_ut_log.see(tk.END)
@@ -1140,15 +1280,50 @@ class UnitTestTab(ttk.Frame):
                 ok, detail, mac = args
                 self._flash_active = False
                 self.btn_flash.configure(state=tk.NORMAL)
+                if hasattr(self, "btn_flash_custom"):
+                    self.btn_flash_custom.configure(state=tk.NORMAL)
                 self.btn_stop_flash.configure(state=tk.DISABLED)
+                if hasattr(self, "btn_stop_custom_flash"):
+                    self.btn_stop_custom_flash.configure(state=tk.DISABLED)
                 if mac:
                     self.last_mac = mac
                     self.lbl_mac_info.configure(text=f"MAC: {mac}")
                 self._set_step_state("flash", "PASS" if ok else "FAIL", detail)
                 self._set_status("USB Flash complete." if ok else "USB Flash failed.")
 
+            elif msg_type == "custom_flash_detail":
+                detail = args[0]
+                if hasattr(self, "lbl_custom_flash_detail"):
+                    self.lbl_custom_flash_detail.configure(text=detail)
+
+            elif msg_type == "custom_flash_done":
+                ok, detail, mac = args
+                self._flash_active = False
+                self.btn_flash.configure(state=tk.NORMAL)
+                if hasattr(self, "btn_flash_custom"):
+                    self.btn_flash_custom.configure(state=tk.NORMAL)
+                self.btn_stop_flash.configure(state=tk.DISABLED)
+                if hasattr(self, "btn_stop_custom_flash"):
+                    self.btn_stop_custom_flash.configure(state=tk.DISABLED)
+                if mac:
+                    self.last_mac = mac
+                    self.lbl_mac_info.configure(text=f"MAC: {mac}")
+                if hasattr(self, "lbl_custom_flash_detail"):
+                    self.lbl_custom_flash_detail.configure(text=detail)
+                self._set_status("Custom ID Flash complete." if ok else "Custom ID Flash failed.")
+
             elif msg_type == "trigger_ping":
                 self.run_step_ping()
+
+            elif msg_type == "auto_next_step":
+                next_step = args[0] if args else ""
+                if self.chk_auto_advance.get() and not self.any_stop_event.is_set():
+                    if next_step == "led":
+                        self.run_step_led_cycle()
+                    elif next_step == "dispense":
+                        self.run_step_dispense()
+                    elif next_step == "soft_id":
+                        self.run_step_soft_id()
 
             elif msg_type == "led_color_ui":
                 col_name, hex_bg, detail = args
@@ -1157,15 +1332,23 @@ class UnitTestTab(ttk.Frame):
                 self.lbl_led_detail.configure(text=detail)
 
             elif msg_type == "led_cycle_finished":
+                completed_cycle = bool(args[0]) if args else False
                 self._led_active = False
                 self.btn_led_cycle.configure(state=tk.NORMAL)
                 self.btn_led_stop.configure(state=tk.DISABLED)
+                if completed_cycle and self.step_states.get("led") == "RUNNING":
+                    self._set_step_state("led", "PENDING")
+                if completed_cycle and self.chk_auto_advance.get() and not self.any_stop_event.is_set():
+                    self.run_step_dispense()
 
             elif msg_type == "dispense_finished":
+                dispense_passed = bool(args[0]) if args else False
                 self._dispense_active = False
                 self.btn_dispense_run.configure(state=tk.NORMAL)
                 if hasattr(self, "btn_dispense_poll"):
                     self.btn_dispense_poll.configure(state=tk.NORMAL)
+                if dispense_passed and self.chk_auto_advance.get() and not self.any_stop_event.is_set():
+                    self.run_step_soft_id()
 
             elif msg_type == "soft_id_finished":
                 self._soft_id_active = False

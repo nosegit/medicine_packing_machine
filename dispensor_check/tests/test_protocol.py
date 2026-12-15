@@ -212,12 +212,12 @@ class TestDispenserProtocol(unittest.TestCase):
 
         with open(art.app_bin_path, "rb") as f:
             orig_bytes = f.read()
-        patched_bytes, prev_id, tag_off = patch_firmware_id(art.app_bin_path, 99)
+        patched_bytes, prev_id, tag_off = patch_firmware_id(art.app_bin_path, 696)
         self.assertGreater(tag_off, 0)
         self.assertEqual(prev_id, 84)
         self.assertEqual(
             patched_bytes[tag_off : tag_off + len(ID_SLOT_TAG) + 2],
-            ID_SLOT_TAG + struct.pack("<H", 99),
+            ID_SLOT_TAG + struct.pack("<H", 696),
         )
         # Ensure original .bin on disk was not modified
         with open(art.app_bin_path, "rb") as f:
@@ -242,9 +242,9 @@ class TestDispenserProtocol(unittest.TestCase):
         self.assertIn("write_flash", cmd_v4)
         self.assertIn("default_reset", cmd_v4)
 
-        sim_res = flash_board_with_patched_id(port="DEMO_USB_FLASH", bin_dir=bin_dir, target_id=99)
+        sim_res = flash_board_with_patched_id(port="DEMO_USB_FLASH", bin_dir=bin_dir, target_id=696)
         self.assertTrue(sim_res.success)
-        self.assertEqual(sim_res.patched_id, 99)
+        self.assertEqual(sim_res.patched_id, 696)
 
     def test_unit_test_verdict_and_id_parsing(self):
         from unit_test_tab import REQUIRED_STEPS, compute_overall_verdict, parse_board_id_from_responses
@@ -267,27 +267,27 @@ class TestDispenserProtocol(unittest.TestCase):
 
         # ID parsing: match & mismatch
         bid, matched = parse_board_id_from_responses(
-            "RESET_DONE_99_BOARD_99_MATCH", "BOARD_ID_99_99", "ID_MATCH_99"
+            "RESET_DONE_696_BOARD_696_MATCH", "BOARD_ID_696_696", "ID_MATCH_696"
         )
-        self.assertEqual(bid, 99)
+        self.assertEqual(bid, 696)
         self.assertTrue(matched)
 
         bid2, matched2 = parse_board_id_from_responses(
-            "RESET_DONE_99_BOARD_42_MISMATCH",
-            "BOARD_ID_99_42",
-            "ID_MISMATCH_HARD_99_BOARD_42",
+            "RESET_DONE_696_BOARD_42_MISMATCH",
+            "BOARD_ID_696_42",
+            "ID_MISMATCH_HARD_696_BOARD_42",
         )
         self.assertEqual(bid2, 42)
         self.assertFalse(matched2)
 
-        # Simulator support for ID 99
+        # Simulator support for ID 696
         bus = RS485BusController(port="DEMO_SIMULATOR")
         self.assertTrue(bus.connect())
-        ping99 = bus.ping_board(99)
-        self.assertTrue(ping99.success)
-        ok_bid, resp_bid = bus.get_board_id(99)
+        ping696 = bus.ping_board(696)
+        self.assertTrue(ping696.success)
+        ok_bid, resp_bid = bus.get_board_id(696)
         self.assertTrue(ok_bid)
-        self.assertEqual(resp_bid, "BOARD_ID_99_99")
+        self.assertEqual(resp_bid, "BOARD_ID_696_696")
 
     def test_unit_test_tab_methods(self):
         from unit_test_tab import UnitTestTab
@@ -296,6 +296,136 @@ class TestDispenserProtocol(unittest.TestCase):
         self.assertTrue(callable(getattr(UnitTestTab, "stop_dispense_motor", None)))
         self.assertTrue(callable(getattr(UnitTestTab, "run_step_soft_id", None)))
         self.assertTrue(callable(getattr(UnitTestTab, "stop_soft_id", None)))
+
+    def test_unit_test_tab_id_696_and_auto_advance(self):
+        import queue
+        import threading
+        import tkinter as tk
+        from unittest.mock import MagicMock
+        from unit_test_tab import UnitTestTab
+
+        try:
+            root = tk.Tk()
+            root.withdraw()
+        except tk.TclError:
+            self.skipTest("Tkinter display not available")
+
+        try:
+            bus = RS485BusController(port="DEMO_SIMULATOR")
+            bus.connect()
+            tab = UnitTestTab(root, bus, threading.Lock())
+            self.assertEqual(tab._get_test_id(), 696)
+            self.assertTrue(tab.chk_auto_advance.get())
+
+            tab.run_step_led_cycle = MagicMock()
+            tab.run_step_dispense = MagicMock()
+            tab.run_step_soft_id = MagicMock()
+
+            # Ping PASS -> auto-starts LED cycle
+            tab.ui_queue.put(("auto_next_step", "led"))
+            tab._process_ui_queue()
+            tab.run_step_led_cycle.assert_called_once()
+
+            # LED cycle stopped early -> does NOT auto-start dispense
+            tab._led_active = True
+            tab.step_states["led"] = "RUNNING"
+            tab.ui_queue.put(("led_cycle_finished", False))
+            tab._process_ui_queue()
+            tab.run_step_dispense.assert_not_called()
+
+            # LED cycle completed -> leaves LED PENDING for later hand-mark & auto-starts dispense right away
+            tab._led_active = True
+            tab.step_states["led"] = "RUNNING"
+            tab.ui_queue.put(("led_cycle_finished", True))
+            tab._process_ui_queue()
+            self.assertEqual(tab.step_states["led"], "PENDING")
+            tab.run_step_dispense.assert_called_once()
+
+            # Dispense failed/stopped -> does NOT auto-start soft_id
+            tab._dispense_active = True
+            tab.ui_queue.put(("dispense_finished", False))
+            tab._process_ui_queue()
+            tab.run_step_soft_id.assert_not_called()
+
+            # Dispense finished (DONE) -> auto-starts soft_id
+            tab._dispense_active = True
+            tab.ui_queue.put(("dispense_finished", True))
+            tab._process_ui_queue()
+            tab.run_step_soft_id.assert_called_once()
+
+            # Custom ID flash UI + completion does not alter step_states or auto-advance
+            self.assertTrue(callable(getattr(tab, "run_custom_flash", None)))
+            tab.spn_custom_id.set(42)
+            self.assertEqual(int(tab.spn_custom_id.get()), 42)
+            prev_states = dict(tab.step_states)
+            tab._flash_active = True
+            tab.ui_queue.put(("custom_flash_done", True, "Flashed Custom ID=42", "DE:AD:BE:EF:00:42"))
+            tab._process_ui_queue()
+            self.assertFalse(tab._flash_active)
+            self.assertEqual(tab.step_states, prev_states)
+            self.assertEqual(tab.last_mac, "DE:AD:BE:EF:00:42")
+
+            # Serial bus log mirroring into UnitTestTab
+            tab.chk_ut_serial_log.set(True)
+            tab.append_bus_log("12:00:00.000", "TX", "-> STATUS_D696")
+            tab._process_ui_queue()
+            log_text = tab.txt_ut_log.get("1.0", tk.END)
+            self.assertIn("-> STATUS_D696", log_text)
+        finally:
+            root.destroy()
+
+    def test_serial_decode_fail_and_timeout_logging(self):
+        class FakeSerial:
+            def __init__(self, rx_bytes: bytes):
+                self._rx_bytes = rx_bytes
+                self.is_open = True
+                self._pending = rx_bytes
+
+            @property
+            def in_waiting(self) -> int:
+                return len(self._pending)
+
+            def read(self, n: int) -> bytes:
+                chunk = self._pending[:n]
+                self._pending = self._pending[n:]
+                return chunk
+
+            def write(self, data: bytes) -> int:
+                self._pending = self._rx_bytes
+                return len(data)
+
+            def reset_input_buffer(self):
+                pass
+
+            def reset_output_buffer(self):
+                pass
+
+        logs = []
+        bus = RS485BusController(
+            port="COM99",
+            timeout=0.05,
+            log_callback=lambda msg, lvl: logs.append((lvl, msg)),
+        )
+
+        # Case 1: Board returns corrupted/unparseable bytes -> Decode fail logged with raw text + hex
+        bus.ser = FakeSerial(b"ST@TUS_D696_BUSY_1/5\r\n")
+        ok, resp, attempts = bus.query("STATUS_D696", expected_pattern=r"STATUS_D696_([A-Za-z0-9_/-]+)", timeout=0.05, retries=1)
+        self.assertFalse(ok)
+        self.assertEqual(attempts, 1)
+        self.assertIn("Decode fail", resp)
+        self.assertIn("ST@TUS_D696_BUSY_1/5", resp)
+        self.assertIn("hex:", resp)
+        self.assertTrue(any(lvl == "WARN" and "Decode fail" in msg and "ST@TUS_D696_BUSY_1/5" in msg for lvl, msg in logs))
+
+        # Case 2: Board returns 0 bytes -> Timeout (0 bytes) logged
+        logs.clear()
+        bus.ser = FakeSerial(b"")
+        ok2, state2, raw2 = bus.get_dispenser_status(696)
+        self.assertFalse(ok2)
+        self.assertEqual(state2, "TIMEOUT")
+        self.assertIn("0 bytes", raw2)
+        self.assertTrue(any(lvl == "TX" and "STATUS_D696" in msg for lvl, msg in logs))
+        self.assertTrue(any(lvl == "WARN" and "0B" in msg for lvl, msg in logs))
 
 
 if __name__ == "__main__":

@@ -206,7 +206,7 @@ class DispenserTesterGUI(tk.Tk):
         self.notebook.add(tab_diag, text=" 🛠 5. Quick / Direct Commands ")
         self._build_diag_tab(tab_diag)
 
-        # Tab 6: Single-Board Unit Test (USB Flash ID 99 + Step-by-Step QC)
+        # Tab 6: Single-Board Unit Test (USB Flash ID 696 + Step-by-Step QC)
         self.tab_unit_test = UnitTestTab(
             self.notebook,
             bus=self.bus,
@@ -1599,7 +1599,8 @@ class DispenserTesterGUI(tk.Tk):
                         ))
 
                     else:
-                        # Timeout or transient bus glitch during query — show waiting note
+                        # Timeout or transient bus glitch during query — log & show exact reason
+                        self.ui_update_queue.put(("log", f"[WARN] Board {bid} STATUS_D{bid} -> {state_type}: {raw_resp}", "WARN"))
                         self.ui_update_queue.put((
                             "tree_dispense_update",
                             bid,
@@ -1607,7 +1608,7 @@ class DispenserTesterGUI(tk.Tk):
                             raw_resp,
                             "👋 TESTING",
                             f"{elapsed:.1f}",
-                            f"Checking status... ({raw_resp})",
+                            f"Checking status ({state_type}): {raw_resp}",
                             "RUNNING"
                         ))
 
@@ -1879,6 +1880,8 @@ class DispenserTesterGUI(tk.Tk):
         self.txt_log.insert(tk.END, f"[{level:<5}] {msg}\n", tag)
         if self.chk_autoscroll.get():
             self.txt_log.see(tk.END)
+        if hasattr(self, "tab_unit_test") and not msg.startswith("[UnitTest]"):
+            self.tab_unit_test.append_bus_log(ts, level, msg)
         self._print_terminal(ts, level, msg)
 
     def _print_terminal(self, ts: str, level: str, msg: str):

@@ -60,7 +60,7 @@ const unsigned long DEBOUNCE_MS         = 50;    // Button debounce window
 const unsigned long LONG_PRESS_MS       = 1000;  // 1.0s hold threshold for start-stop cycle mode
 const unsigned long PAUSE_DURATION_MS   = 1000;  // 1.0s stop wait at sensor in cycle mode
 const unsigned long SENSOR_BLANKING_MS  = 500;   // Blanking window after launch to clear sensor
-const unsigned long SAFETY_TIMEOUT_MS   = 5000; // 5.0s safety timeout if sensor signal doesn't change
+const unsigned long SAFETY_TIMEOUT_MS   = 1700; // 5.0s safety timeout if sensor signal doesn't change
 
 // System Operational Modes
 enum class ConveyorMode {

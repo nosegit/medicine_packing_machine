@@ -273,7 +273,7 @@ def build_esptool_flash_command(
 def flash_board_with_patched_id(
     port: str,
     bin_dir: str,
-    target_id: int = 99,
+    target_id: int = 696,
     baud: Optional[int] = None,
     log_callback: Optional[Callable[[str, str], None]] = None,
     stop_event: Optional[threading.Event] = None,
@@ -334,7 +334,7 @@ def flash_board_with_patched_id(
                 )
             _log(f"[SIM] Writing at 0x00010000... ({pct} %)", "INFO")
             time.sleep(0.15)
-        mac = "DE:AD:BE:EF:00:99"
+        mac = "DE:AD:BE:EF:06:96"
         _log(f"[SIM] Hard resetting via RTS pin... MAC: {mac}", "PASS")
         return FlashResult(
             success=True,
