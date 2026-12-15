@@ -142,10 +142,10 @@ void setup() {
   Serial.println(F("Driver : Cytron MDD20A (Conveyor on M1: PWM1=8, DIR1=22 | M2: PWM2=9, DIR2=23 idle)"));
   Serial.println(F("Sensor : Photo1 = D38"));
   Serial.println(F("Buttons: MOVE = D53 | STOP = D52"));
-  Serial.println(F("  MOVE (Short) : Run Forward continuously"));
-  Serial.println(F("  MOVE (Hold 1s): Run & Stop at Sensor (1s wait loop)"));
+  Serial.println(F("  MOVE (Short) : Run Forward continuously (safety disabled)"));
+  Serial.println(F("  MOVE (Hold 1s): Run & Stop at Sensor (1s wait loop, safety active)"));
   Serial.println(F("  STOP         : Stop Conveyor"));
-  Serial.println(F("  Safety       : Auto-stop & log fail time if Photo1 has no signal change > 10s"));
+  Serial.println(F("  Safety       : Auto-stop & log fail time if Photo1 has no signal change (Cycle mode only)"));
   Serial.println(F("Serial : 'M'=Run Fwd | 'C'=Cycle | 'S'=Stop | 'P'=Status | 'L'=Crash Log | 'R'=Clear Log | '?'=Help"));
   Serial.println(F("=================================================="));
 
@@ -189,7 +189,7 @@ void start_run_forward() {
   prevSensorDetected = photo1.isDetected();
   clear_crash_log_data();
   conveyor_forward(runSpeedPwm);
-  Serial.println(F(">>> [MODE: RUN FORWARD] Conveyor running continuously (10s signal safety active)."));
+  Serial.println(F(">>> [MODE: RUN FORWARD] Conveyor running continuously (safety disabled)."));
 }
 
 void start_cycle_run_stop() {
@@ -292,11 +292,10 @@ void motion_update() {
     lastSignalChangeTime = now;
   }
 
-  bool isMovingActive = (mode == ConveyorMode::RUN_FORWARD) ||
-                        (mode == ConveyorMode::CYCLE_RUN_STOP && cycleSubState == CycleSubState::MOVING);
+  bool isSafetyActive = (mode == ConveyorMode::CYCLE_RUN_STOP && cycleSubState == CycleSubState::MOVING);
 
-  // Safety watchdog: stop & log fail time if Photo1 has no signal change for > 10s while moving
-  if (isMovingActive && (now - lastSignalChangeTime >= SAFETY_TIMEOUT_MS)) {
+  // Safety watchdog: stop & log fail time if Photo1 has no signal change while moving in cycle mode
+  if (isSafetyActive && (now - lastSignalChangeTime >= SAFETY_TIMEOUT_MS)) {
     record_safety_timeout(now);
     prevSensorDetected = currentDetected;
     return;
@@ -360,7 +359,7 @@ void print_status() {
     unsigned long now = millis();
     Serial.print(F(" | Runtime: "));
     print_formatted_time(now - runStartTime);
-    if (mode == ConveyorMode::RUN_FORWARD || cycleSubState == CycleSubState::MOVING) {
+    if (mode == ConveyorMode::CYCLE_RUN_STOP && cycleSubState == CycleSubState::MOVING) {
       Serial.print(F(" [Watchdog: "));
       Serial.print((now - lastSignalChangeTime) / 1000.0f, 1);
       Serial.print(F("s/10s]"));
