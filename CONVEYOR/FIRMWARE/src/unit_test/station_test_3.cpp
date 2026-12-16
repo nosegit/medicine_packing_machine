@@ -1,4 +1,5 @@
 #include <Arduino.h>
+#include <Servo.h>
 #include <stddef.h>
 #include "Blinker.h"
 #include "MDD20ADriver.h"
@@ -45,6 +46,18 @@ MDD20ADriver motor2(M2_PWM, M2_DIR);
  */
 #define PHOTO1_PIN 38
 E18Sensor photo1(PHOTO1_PIN);
+
+/*
+ * Servo Motors (4 servos, individual toggle)
+ *   SERVO_PINS = D48, D49, D50, D51
+ *   Idle (OFF) = 90 deg, Toggle (ON) = 0 deg
+ */
+const uint8_t NUM_SERVOS = 4;
+const uint8_t SERVO_PINS[NUM_SERVOS] = {48, 49, 50, 51};
+Servo servos[NUM_SERVOS];
+const uint8_t SERVO_IDLE_DEG   = 90;
+const uint8_t SERVO_TOGGLE_DEG = 0;
+uint8_t servoStepIndex = NUM_SERVOS; // 0..3 = active servo, NUM_SERVOS = all off
 
 /*
  * Button Pins (2-button control, active-low)
@@ -103,6 +116,7 @@ void conveyor_stop();
 void start_run_forward();
 void start_cycle_run_stop();
 void handle_stop_button();
+void cycle_servo_angle();
 void record_safety_timeout(unsigned long now);
 bool update_debounced_button(uint8_t pin, bool &lastRaw, bool &stableState,
                              unsigned long &lastChangeTime, unsigned long now);
@@ -136,15 +150,22 @@ void setup() {
   pinMode(BTN_MOVE, INPUT_PULLUP);
   pinMode(BTN_STOP, INPUT_PULLUP);
 
+  // Initialize 4 servos on D48-D51 at idle (90 degrees)
+  for (uint8_t i = 0; i < NUM_SERVOS; i++) {
+    servos[i].attach(SERVO_PINS[i]);
+    servos[i].write(SERVO_IDLE_DEG);
+  }
+
   Serial.println(F("=================================================="));
   Serial.println(F("=== STATION TEST 3 (CYTRON MDD20A CONVEYOR)    ==="));
   Serial.println(F("=================================================="));
   Serial.println(F("Driver : Cytron MDD20A (Conveyor on M1: PWM1=8, DIR1=22 | M2: PWM2=9, DIR2=23 idle)"));
   Serial.println(F("Sensor : Photo1 = D38"));
+  Serial.println(F("Servos : D48, D49, D50, D51"));
   Serial.println(F("Buttons: MOVE = D53 | STOP = D52"));
   Serial.println(F("  MOVE (Short) : Run Forward continuously (safety disabled)"));
   Serial.println(F("  MOVE (Hold 1s): Run & Stop at Sensor (1s wait loop, safety active)"));
-  Serial.println(F("  STOP         : Stop Conveyor"));
+  Serial.println(F("  STOP         : Stop Conveyor (cycles Servos 1..4 -> All Off when stopped)"));
   Serial.println(F("  Safety       : Auto-stop & log fail time if Photo1 has no signal change (Cycle mode only)"));
   Serial.println(F("Serial : 'M'=Run Fwd | 'C'=Cycle | 'S'=Stop | 'P'=Status | 'L'=Crash Log | 'R'=Clear Log | '?'=Help"));
   Serial.println(F("=================================================="));
@@ -206,11 +227,32 @@ void start_cycle_run_stop() {
   Serial.println(F(">>> [MODE: CYCLE RUN-STOP] Hold detected -> Running to Photo1, 1s pause loop (10s safety active)..."));
 }
 
+void cycle_servo_angle() {
+  servoStepIndex = (servoStepIndex + 1) % (NUM_SERVOS + 1);
+  for (uint8_t i = 0; i < NUM_SERVOS; i++) {
+    uint8_t angle = (i == servoStepIndex) ? SERVO_TOGGLE_DEG : SERVO_IDLE_DEG;
+    servos[i].write(angle);
+  }
+  if (servoStepIndex < NUM_SERVOS) {
+    Serial.print(F(">>> [SERVOS] Servo "));
+    Serial.print(servoStepIndex + 1);
+    Serial.println(F(" ON (0 deg), others OFF (90 deg)"));
+  } else {
+    Serial.println(F(">>> [SERVOS] All OFF (90 deg)"));
+  }
+}
+
 void handle_stop_button() {
+  bool wasStopped = (mode == ConveyorMode::IDLE && motor1.getCurrentSpeed() == 0);
   moveHeld = false;
   moveLongTriggered = false;
   conveyor_stop();
   Serial.println(F(">>> [STOP] Conveyor stopped."));
+  if (wasStopped) {
+    cycle_servo_angle();
+  } else {
+    Serial.println(F(">>> [SERVO] Angle unchanged (conveyor was running)."));
+  }
 }
 
 void record_safety_timeout(unsigned long now) {
@@ -352,6 +394,14 @@ void print_status() {
   Serial.print(photo1.isDetected() ? F("DET") : F("---"));
   Serial.print(F(" | M1 PWM: "));
   Serial.print(motor1.getCurrentSpeed());
+  Serial.print(F(" | Servos(D48-D51): "));
+  if (servoStepIndex < NUM_SERVOS) {
+    Serial.print(F("S"));
+    Serial.print(servoStepIndex + 1);
+    Serial.print(F(" ON (0 deg)"));
+  } else {
+    Serial.print(F("ALL OFF (90 deg)"));
+  }
   Serial.print(F(" | Cycles: "));
   Serial.print(cycleCount);
 
