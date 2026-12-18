@@ -30,7 +30,7 @@ Target Hardware: **Arduino Mega 2560** (`megaatmega2560`)
 ### 4. Servo Motors
 | Servo | Pin | Idle State | Toggle State |
 | :--- | :--- | :--- | :--- |
-| Servo 1 | `D48` | `90°` | `0°` |
-| Servo 2 | `D49` | `90°` | `0°` |
-| Servo 3 | `D50` | `90°` | `0°` |
-| Servo 4 | `D51` | `90°` | `0°` |
+| Servo 1 | `D48` | `0°` | `90°` |
+| Servo 2 | `D49` | `0°` | `90°` |
+| Servo 3 | `D50` | `0°` | `90°` |
+| Servo 4 | `D51` | `0°` | `90°` |
